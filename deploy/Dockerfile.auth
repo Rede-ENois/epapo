@@ -1,0 +1,23 @@
+# Epapo auth gateway image.
+#
+# Tiny stateless Node service: no database, no build step, no native deps. It reads
+# the Énóis session token, validates it against the Énóis backend over the private
+# subnet, and mints the Jitsi JWT Prosody already trusts.
+
+FROM node:24-bookworm-slim
+
+WORKDIR /app
+
+COPY deploy/auth-gateway/server.js ./server.js
+
+ENV NODE_ENV=production \
+    EPAPO_AUTH_PORT=8090
+
+USER node
+
+EXPOSE 8090
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \
+    CMD node -e "require('http').get('http://127.0.0.1:'+(process.env.EPAPO_AUTH_PORT||8090)+'/healthz',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"
+
+CMD ["node", "server.js"]

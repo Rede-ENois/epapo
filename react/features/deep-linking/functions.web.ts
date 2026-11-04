@@ -6,8 +6,6 @@ import { URI_PROTOCOL_PATTERN } from '../base/util/uri';
 import { isVpaasMeeting } from '../jaas/functions';
 
 import DeepLinkingDesktopPage from './components/DeepLinkingDesktopPage';
-import DeepLinkingMobilePage from './components/DeepLinkingMobilePage';
-import NoMobileApp from './components/NoMobileApp';
 import { _openDesktopApp } from './openDesktopApp.web';
 
 /**
@@ -66,13 +64,9 @@ export function getDeepLinkingPage(state: IReduxState) {
     }
 
     if (isMobileBrowser()) { // mobile
-        const mobileAppPromo
-            = typeof interfaceConfig === 'object'
-                && interfaceConfig.MOBILE_APP_PROMO;
-
-        return Promise.resolve(
-            typeof mobileAppPromo === 'undefined' || Boolean(mobileAppPromo)
-                ? DeepLinkingMobilePage : NoMobileApp);
+        // Epapo ships no apps and is embedded by Énóis; a mobile browser should just
+        // use the web meeting instead of being pushed to a store or a dead-end page.
+        return Promise.resolve();
     }
 
     return _openDesktopApp(state).then(

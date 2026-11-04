@@ -855,7 +855,7 @@ var config = {
     // defaultLocalDisplayName: 'me',
 
     // Default remote name to be displayed
-    // defaultRemoteDisplayName: 'Fellow Jitster',
+    // defaultRemoteDisplayName: 'Epapo user',
 
     // Hides the display name from the participant thumbnail
     // hideDisplayName: false,
@@ -1434,7 +1434,7 @@ var config = {
     //
     //     // The desktop deeplinking config, disabled by default.
     //     desktop: {
-    //         appName: 'Jitsi Meet',
+    //         appName: 'Epapo',
     //         appScheme: 'jitsi-meet,
     //         download: {
     //             linux:
@@ -1453,7 +1453,7 @@ var config = {
 
     //     // The ios deeplinking config.
     //     ios: {
-    //         appName: 'Jitsi Meet',
+    //         appName: 'Epapo',
     //         // Specify mobile app scheme for opening the app from the mobile browser.
     //         appScheme: 'org.jitsi.meet',
     //         // Custom URL for downloading ios mobile app.
@@ -1462,7 +1462,7 @@ var config = {
 
     //     // The android deeplinking config.
     //     android: {
-    //         appName: 'Jitsi Meet',
+    //         appName: 'Epapo',
     //         // Specify mobile app scheme for opening the app from the mobile browser.
     //         appScheme: 'org.jitsi.meet',
     //         // Custom URL for downloading android mobile app.
@@ -1823,6 +1823,27 @@ var config = {
     // An option to pass the token in the iframe API directly instead of using the redirect flow.
     // tokenAuthInline: false,
 
+    // Epapo <-> Énóis identity bridge.
+    //
+    // Énóis already runs the account system for the network (opaque session token in the
+    // `enois_session` HttpOnly cookie). Instead of a second login, Epapo delegates identity to it:
+    // the auth gateway (deploy/auth-gateway) reads that same session token, asks the Énóis backend
+    // `GET /auth/me` over the private subnet who the user is, and mints the Jitsi JWT. No API key
+    // travels on the browser path: holding a valid Énóis session is the credential.
+    //
+    // Epapo is embedded by Énóis through the External API (iframe). The Énóis server
+    // calls the auth gateway (deploy/auth-gateway) with the user's session token and
+    // passes the minted JWT to the iframe:
+    //
+    //   const jwt = await fetch('https://meet.enois.ia.br/auth/token', {
+    //       method: 'POST',
+    //       headers: { Authorization: `Bearer ${enoisSessionToken}`, 'X-Epapo-Room': room }
+    //   }).then(r => r.json()).then(d => d.jwt);
+    //   new JitsiMeetExternalAPI('meet.enois.ia.br', { roomName: room, jwt, parentNode });
+    //
+    // No tokenAuthUrl is needed for the embedded flow. It is set by the runtime config
+    // only if you also want to allow opening Epapo as a top-level page.
+
     // You can put an array of values to target different entity types in the invite dialog.
     // Valid values are "phone", "room", "sip", "user", "videosipgw" and "email"
     // peopleSearchQueryTypes: ["user", "email"],
@@ -2095,7 +2116,7 @@ var config = {
     // },
 
     // Application logo url
-    // defaultLogoUrl: 'images/watermark.svg',
+    defaultLogoUrl: 'images/watermark.svg',
 
     // Meeting-pace timer shown in the conference info bar. It only appears
     // once a meeting duration is known — from a calendar event (calendar

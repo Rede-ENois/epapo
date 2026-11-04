@@ -1,0 +1,141 @@
+# Epapo — self-hosted video conferencing for the Énóis network.
+#
+# Two topologies are supported:
+#
+#   A) "Minimal" (default here): Epapo web + auth-gateway + Jitsi (prosody, jicofo,
+#      jvb) via the official Jitsi images, all on one VPS, bound to the private
+#      subnet. Start with:  docker compose up -d
+#
+#   B) "Split": Epapo and Jitsi already exist as separate VPSes on the same private
+#      subnet; you only run the auth-gateway. See deploy/README.md.
+#
+# Everything is configured through the .env file (copy deploy/.env.example).
+
+services:
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+    restart: unless-stopped
+    environment:
+      EPAPO_PUBLIC_HOST: ${EPAPO_PUBLIC_HOST:?set EPAPO_PUBLIC_HOST in .env}
+      EPAPO_XMPP_DOMAIN: ${EPAPO_XMPP_DOMAIN:-meet.localhost}
+      EPAPO_APP_NAME: ${EPAPO_APP_NAME:-Epapo}
+      ENOIS_ENABLED: ${ENOIS_ENABLED:-true}
+      EPAPO_AUTH_GATEWAY_URL: http://auth-gateway:8090
+    depends_on:
+      - auth-gateway
+    networks:
+      - epapo
+    # Not published to the host: only the edge reaches it, and the edge is bound to
+    # the private IP. Do not add `ports:` here.
+
+  auth-gateway:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.auth
+    restart: unless-stopped
+    environment:
+      ENOIS_BACKEND_URL: ${ENOIS_BACKEND_URL:?set ENOIS_BACKEND_URL in .env}
+      JITSI_APP_ID: ${JITSI_APP_ID:-epapo}
+      JITSI_APP_SECRET: ${JITSI_APP_SECRET:?set JITSI_APP_SECRET in .env}
+      JITSI_JWT_ISSUER: ${JITSI_JWT_ISSUER:-epapo}
+      JITSI_JWT_AUDIENCE: ${JITSI_JWT_AUDIENCE:-jitsi}
+      JITSI_JWT_TTL_SECONDS: ${JITSI_JWT_TTL_SECONDS:-3600}
+      EPAPO_PUBLIC_BASE_URL: https://${EPAPO_PUBLIC_HOST}
+      EPAPO_ALLOWED_ORIGINS: https://${EPAPO_PUBLIC_HOST}
+      ENOIS_TIMEOUT_MS: ${ENOIS_TIMEOUT_MS:-5000}
+    networks:
+      - epapo
+      - enois-private
+
+  # --- Edge: TLS, network gate, reverse proxy. Bound to the private IP only. ----
+  edge:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      - web
+      - auth-gateway
+      - prosody
+    volumes:
+      - ./nginx/edge.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./certs:/etc/letsencrypt:ro
+      - certbot-webroot:/var/www/certbot
+    ports:
+      # Listen ONLY on the private interface. Change to the VPS private IP.
+      - "${EPAPO_PRIVATE_IP:?set EPAPO_PRIVATE_IP in .env}:443:443"
+      - "${EPAPO_PRIVATE_IP}:80:80"
+    networks:
+      - epapo
+
+  # --- Jitsi stack (minimal topology). Remove these if using external Jitsi. ----
+  prosody:
+    image: jitsi/prosody:stable
+    restart: unless-stopped
+    environment:
+      PUBLIC_URL: https://${EPAPO_PUBLIC_HOST}
+      JICOFO_AUTH_PASSWORD: ${JICOFO_AUTH_PASSWORD:?set in .env}
+      JVB_AUTH_PASSWORD: ${JVB_AUTH_PASSWORD:?set in .env}
+      JIGASI_XMPP_PASSWORD: ${JIGASI_XMPP_PASSWORD:-unused}
+      JIBRI_RECORDER_PASSWORD: ${JIBRI_RECORDER_PASSWORD:-unused}
+      JIBRI_XMPP_PASSWORD: ${JIBRI_XMPP_PASSWORD:-unused}
+      JWT_APP_ID: ${JITSI_APP_ID:-epapo}
+      JWT_APP_SECRET: ${JITSI_APP_SECRET}
+      ENABLE_AUTH: "1"
+      ENABLE_GUESTS: "1"
+      AUTH_TYPE: jwt
+      JWT_ALLOW_EMPTY: "0"
+    networks:
+      - epapo
+
+  jicofo:
+    image: jitsi/jicofo:stable
+    restart: unless-stopped
+    environment:
+      XMPP_DOMAIN: ${EPAPO_XMPP_DOMAIN:-meet.localhost}
+      XMPP_AUTH_DOMAIN: auth.${EPAPO_XMPP_DOMAIN:-meet.localhost}
+      XMPP_INTERNAL_MUC_DOMAIN: internal-muc.${EPAPO_XMPP_DOMAIN:-meet.localhost}
+      XMPP_MUC_DOMAIN: muc.${EPAPO_XMPP_DOMAIN:-meet.localhost}
+      JICOFO_AUTH_USER: focus
+      JICOFO_AUTH_PASSWORD: ${JICOFO_AUTH_PASSWORD}
+      JICOFO_COMPONENT_SECRET: ${JICOFO_COMPONENT_SECRET:-change-me}
+      JVB_BREWERY_MUC: jvbbrewery
+      XMPP_SERVER: prosody
+    depends_on:
+      - prosody
+    networks:
+      - epapo
+
+  jvb:
+    image: jitsi/jvb:stable
+    restart: unless-stopped
+    environment:
+      XMPP_DOMAIN: ${EPAPO_XMPP_DOMAIN:-meet.localhost}
+      XMPP_AUTH_DOMAIN: auth.${EPAPO_XMPP_DOMAIN:-meet.localhost}
+      XMPP_INTERNAL_MUC_DOMAIN: internal-muc.${EPAPO_XMPP_DOMAIN:-meet.localhost}
+      XMPP_SERVER: prosody
+      JVB_AUTH_USER: jvb
+      JVB_AUTH_PASSWORD: ${JVB_AUTH_PASSWORD}
+      JVB_BREWERY_MUC: jvbbrewery
+      JVB_PORT: ${JVB_PORT:-10000}
+      JVB_TCP_HARVESTER_DISABLED: ${JVB_TCP_HARVESTER_DISABLED:-true}
+      DOCKER_HOST_ADDRESS: ${EPAPO_PRIVATE_IP}
+    depends_on:
+      - prosody
+    networks:
+      - epapo
+    # Media port. In a private-only deployment this stays on the private subnet.
+    ports:
+      - "${EPAPO_PRIVATE_IP}:${JVB_PORT:-10000}:10000/udp"
+
+networks:
+  epapo:
+    driver: bridge
+  # Pre-existing network shared with the Énóis backend, so auth-gateway can reach
+  # it without crossing the public internet. Create it once (see README):
+  #   docker network create enois-private
+  enois-private:
+    external: true
+
+volumes:
+  certbot-webroot:

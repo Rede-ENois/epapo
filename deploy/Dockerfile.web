@@ -1,0 +1,63 @@
+# Epapo web (Jitsi Meet fork) — production image.
+#
+# Builds the static bundle with `make all` and serves it through nginx with the
+# SSI placeholders index.html/config.js expect. TLS is terminated by the edge
+# nginx described in deploy/README.md; this image only speaks HTTP on :80.
+#
+# Pinned to Node 24 because the build requires it (see .nvmrc / package.json).
+
+FROM node:24-bookworm-slim AS builder
+
+WORKDIR /src
+
+# Build tools some native deps need.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 make g++ ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY package.json package-lock.json .npmrc ./
+RUN npm ci --no-audit --no-fund
+
+COPY . .
+
+# Production bundle. `make all` = compile (webpack) + deploy (assemble ./libs).
+RUN make all
+
+FROM nginx:1.27-alpine AS runtime
+
+# The `deploy` target assembles the exact set of files a web root needs:
+# libs/ (bundles), css/, images/, static/, fonts/, sounds/, lang/ and the entry
+# HTML/config files. Copy that whole tree; it mirrors what the deb installs.
+COPY --from=builder /src/libs /usr/share/epapo/libs
+COPY --from=builder /src/css /usr/share/epapo/css
+COPY --from=builder /src/images /usr/share/epapo/images
+COPY --from=builder /src/static /usr/share/epapo/static
+COPY --from=builder /src/fonts /usr/share/epapo/fonts
+COPY --from=builder /src/sounds /usr/share/epapo/sounds
+COPY --from=builder /src/lang /usr/share/epapo/lang
+COPY --from=builder /src/resources/robots.txt /usr/share/epapo/robots.txt
+COPY --from=builder /src/index.html /usr/share/epapo/index.html
+COPY --from=builder /src/title.html /usr/share/epapo/title.html
+COPY --from=builder /src/base.html /usr/share/epapo/base.html
+COPY --from=builder /src/head.html /usr/share/epapo/head.html
+COPY --from=builder /src/body.html /usr/share/epapo/body.html
+COPY --from=builder /src/plugin.head.html /usr/share/epapo/plugin.head.html
+COPY --from=builder /src/fonts.html /usr/share/epapo/fonts.html
+COPY --from=builder /src/manifest.json /usr/share/epapo/manifest.json
+COPY --from=builder /src/pwa-worker.js /usr/share/epapo/pwa-worker.js
+COPY --from=builder /src/custom.js /usr/share/epapo/custom.js
+
+# Default config.js / interface_config.js. deploy/entrypoint.sh writes the runtime
+# versions from environment variables at container start, so operators configure
+# via env only (no image rebuild for a new domain).
+COPY deploy/runtime/config.js /etc/epapo/config.js.template
+COPY deploy/runtime/interface_config.js /etc/epapo/interface_config.js.template
+RUN mkdir -p /usr/share/epapo/epapo-runtime
+COPY deploy/entrypoint.sh /usr/local/bin/epapo-entrypoint
+COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
+
+RUN chmod +x /usr/local/bin/epapo-entrypoint
+
+EXPOSE 80
+ENTRYPOINT ["/usr/local/bin/epapo-entrypoint"]
+CMD ["nginx", "-g", "daemon off;"]

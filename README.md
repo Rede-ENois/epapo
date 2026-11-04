@@ -1,87 +1,57 @@
-# <p align="center">Jitsi Meet</p>
+# Epapo
 
-Jitsi Meet is a set of Open Source projects which empower users to use and deploy
-video conferencing platforms with state-of-the-art video quality and features.
-
-<hr />
+Videoconferência do **Énóis** — um fork do [Jitsi Meet](https://jitsi.org) preparado
+para rodar na rede do Énóis, com identidade delegada à sessão nativa do Énóis e
+acesso restrito à subnet privada.
 
 <p align="center">
-<img src="https://raw.githubusercontent.com/jitsi/jitsi-meet/master/readme-img1.png" width="900" />
+  <img src="images/epapologo.png" width="160" alt="Epapo" />
 </p>
 
-<hr />
+## O que muda em relação ao Jitsi Meet
 
-Amongst others here are the main features Jitsi Meet offers:
+- **Marca** Epapo (logo, ícones web/iOS/Android/PWA, títulos, manifest).
+- **Identidade sem chave de API:** o Epapo aceita direto a sessão do Énóis
+  (`enois_session`), valida no backend do Énóis pela subnet privada e emite o JWT
+  que o Jitsi já entende. Ver [`deploy/README.md`](deploy/README.md).
+- **Usado só por dentro do Énóis, via API:** não há apps de loja; o Énóis embute o
+  Epapo por iframe (External API) e injeta o JWT. A promoção de apps foi removida.
+- **Privado por padrão:** o deploy publica apenas na interface privada e o edge
+  recusa qualquer IP fora da subnet do Énóis.
+- **Configuração por ambiente:** um único `.env`; nenhuma edição de arquivo na VPS.
 
-* Support for all current browsers
-* Mobile applications
-* Web and native SDKs for integration
-* HD audio and video
-* Content sharing
-* Raise hand and reactions
-* Chat with private conversations
-* Polls
-* Virtual backgrounds
+## Subir na nuvem (VPS)
 
-And many more!
+Guia completo de deploy em **[`deploy/README.md`](deploy/README.md)** e o contrato
+para o time do Énóis em **[`deploy/INTEGRACAO-ENOIS.md`](deploy/INTEGRACAO-ENOIS.md)**. Resumo:
 
-## Using Jitsi Meet
+```bash
+git clone https://github.com/Rede-ENois/epapo && cd epapo
+docker network create enois-private
+cp deploy/.env.example deploy/.env      # preencha host, IP privado e segredos
+docker compose -f deploy/docker-compose.yml up -d --build
+```
 
-Using Jitsi Meet is straightforward, as it's browser based. Head over to [meet.jit.si](https://meet.jit.si) and give it a try. It's scalable and free to use. All you need is a Google, Facebook or GitHub account in order to start a meeting. All browsers are supported!
+Isso sobe o Epapo + Jitsi + o auth gateway do Énóis, tudo na subnet privada. O
+guia cobre TLS interno, a topologia com Jitsi em VPS separada, e como o frontend do
+Énóis consome as salas.
 
-Using mobile? No problem, you can either use your mobile web browser or our fully-featured
-mobile apps:
+## Desenvolvimento
 
-| Android | Android (F-Droid) | iOS |
-|:-:|:-:|:-:|
-| [<img src="resources/img/google-play-badge.png" height="50">](https://play.google.com/store/apps/details?id=org.jitsi.meet) | [<img src="resources/img/f-droid-badge.png" height="50">](https://f-droid.org/packages/org.jitsi.meet/) | [<img src="resources/img/appstore-badge.png" height="50">](https://itunes.apple.com/us/app/jitsi-meet/id1165103905) |
+Requisitos: **Node.js 24+** e **npm 11+**.
 
-If you are feeling adventurous and want to get an early scoop of the features as they are being
-developed you can also sign up for our open beta testing here:
+```bash
+npm ci
+make dev          # servidor de desenvolvimento (https://localhost:8080)
+make all          # build de produção (compile + deploy em ./libs)
+npm run lint:ci   # lint
+npm run tsc:ci    # checagem de tipos (web + native)
+```
 
-* [Android](https://play.google.com/apps/testing/org.jitsi.meet)
-* [iOS](https://testflight.apple.com/join/isy6ja7S)
+- `config.js` — opções do cliente (o deploy sobrescreve via `epapo-runtime/config.js`).
+- `interface_config.js` — `APP_NAME: 'Epapo'` e demais opções de interface.
+- `deploy/auth-gateway/server.js` — ponte de identidade Énóis → JWT do Jitsi.
 
-## Running your own instance
+## Licença
 
-If you'd like to run your own Jitsi Meet installation head over to the [handbook](https://jitsi.github.io/handbook/docs/devops-guide/) to get started.
-
-We provide Debian packages and a comprehensive Docker setup to make deployments as simple as possible.
-Advanced users also have the possibility of building all the components from source.
-
-You can check the latest releases [here](https://jitsi.github.io/handbook/docs/releases).
-
-## Jitsi as a Service
-
-If you like the branding capabilities of running your own instance but you'd like
-to avoid dealing with the complexity of monitoring, scaling and updates, JaaS might be
-for you.
-
-[8x8 Jitsi as a Service (JaaS)](https://jaas.8x8.vc) is an enterprise-ready video meeting platform that allows developers, organizations and businesses to easily build and deploy video solutions. With Jitsi as a Service we now give you all the power of Jitsi running on our global platform so you can focus on building secure and branded video experiences.
-
-## Documentation
-
-All the Jitsi Meet documentation is available in [the handbook](https://jitsi.github.io/handbook/).
-
-## Security
-
-For a comprehensive description of all Jitsi Meet's security aspects, please check [this link](https://jitsi.org/security).
-
-For a detailed description of Jitsi Meet's End-to-End Encryption (E2EE) implementation,
-please check [this link](https://jitsi.org/e2ee-whitepaper/).
-
-For information on reporting security vulnerabilities in Jitsi Meet, see [SECURITY.md](./SECURITY.md).
-
-## Contributing
-
-If you are looking to contribute to Jitsi Meet, first of all, thank you! Please
-see our [guidelines for contributing](CONTRIBUTING.md).
-
-<br />
-<br />
-
-<footer>
-<p align="center" style="font-size: smaller;">
-Built with ❤️ by the Jitsi team at <a href="https://8x8.com" target="_blank">8x8</a> and our community.
-</p>
-</footer>
+Apache-2.0, como o Jitsi Meet de origem. Veja [`LICENSE`](LICENSE).
