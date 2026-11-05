@@ -11,10 +11,12 @@
  * Flow for one entry:
  *
  *   1. the Énóis backend — the only caller — asks for a token with the shared
- *      `EPAPO_INTERNAL_TOKEN` and `{ callId, userId }`;
- *   2. the gateway asks Énóis whether that person may enter that call, over the
- *      private network (`POST /calls/{callId}/gateway/entry/{userId}` with
- *      `X-Enois-Authorize`, the other shared secret);
+ *      `EPAPO_INTERNAL_TOKEN` and either `{ callId, userId }` (a call) or
+ *      `{ sessionId, userId }` (a mentoring session);
+ *   2. the gateway asks Énóis whether that person may enter, over the private
+ *      network — `POST /calls/{callId}/gateway/entry/{userId}` for a call or
+ *      `POST /mentoring/{sessionId}/gateway/entry/{userId}` for a mentoring
+ *      session, both with `X-Enois-Authorize`, the other shared secret;
  *   3. only when Énóis answers yes does the gateway sign a JWT, and it uses the
  *      room, display name and moderator flag from that answer — never anything
  *      the caller sent.
@@ -22,8 +24,8 @@
  * Consequences that are deliberate:
  *
  *   - There is no way to mint a token for "whatever room I name". A room is only
- *     reachable through a call Énóis says this person is part of, so knowing or
- *     guessing a room name is worth nothing.
+ *     reachable through a call or mentoring session Énóis says this person is part
+ *     of, so knowing or guessing a room name is worth nothing.
  *   - No Énóis session token is accepted from a browser, no token is accepted in
  *     a query string (it would leak through Referer/logs), and no JWT is put in
  *     a redirect URL. The only response shape is JSON over a server-to-server
@@ -96,14 +98,17 @@ const CONFIG = {
 class AuthorizationUnavailable extends Error {}
 
 /**
- * Asks Énóis whether `userId` may enter the call `callId`, and what room that
- * call actually is. Resolves with `{ callId, room, state, displayName,
- * moderator }`, or `null` when Énóis answered "no". Rejects with
- * `AuthorizationUnavailable` when the backend could not answer, so the caller can
- * tell "denied" apart from "cannot verify right now".
+ * Asks Énóis whether `userId` may enter the room of a call or a mentoring session,
+ * and what room that is. Resolves with `{ room, state, displayName, moderator }`,
+ * or `null` when Énóis answered "no". Rejects with `AuthorizationUnavailable` when
+ * the backend could not answer, so the caller can tell "denied" apart from "cannot
+ * verify right now".
+ *
+ * `kind` is `call` or `mentoring`; it only picks which Énóis route is asked.
  */
-function authorizeEntry(callId, userId) {
-    const url = new URL(`${CONFIG.enoisBaseUrl}/calls/${encodeURIComponent(callId)}`
+function authorizeEntry(kind, id, userId) {
+    const prefix = kind === 'mentoring' ? 'mentoring' : 'calls';
+    const url = new URL(`${CONFIG.enoisBaseUrl}/${prefix}/${encodeURIComponent(id)}`
         + `/gateway/entry/${encodeURIComponent(userId)}`);
     const client = url.protocol === 'https:' ? https : http;
 
@@ -148,7 +153,6 @@ function authorizeEntry(callId, userId) {
                         return;
                     }
                     resolve({
-                        callId: String(entry.callId || callId),
                         room: entry.room,
                         state: String(entry.state || ''),
                         displayName: typeof entry.displayName === 'string' && entry.displayName.trim()
@@ -331,11 +335,17 @@ async function handleTokenRequest(request, response) {
         return;
     }
 
+    // Two kinds of room, one token route. Exactly one of the ids must be present:
+    // a request carrying both is ambiguous, and ambiguous is refused.
     const callId = pickString(parsed.callId);
+    const sessionId = pickString(parsed.sessionId);
     const userId = pickString(parsed.userId);
 
-    if (!callId || !userId) {
-        sendJson(response, 400, { error: 'invalid_request', message: 'callId and userId are required.' });
+    if (!userId || (callId === null) === (sessionId === null)) {
+        sendJson(response, 400, {
+            error: 'invalid_request',
+            message: 'userId and exactly one of callId or sessionId are required.'
+        });
 
         return;
     }
@@ -343,7 +353,9 @@ async function handleTokenRequest(request, response) {
     let entry;
 
     try {
-        entry = await authorizeEntry(callId, userId);
+        entry = callId
+            ? await authorizeEntry('call', callId, userId)
+            : await authorizeEntry('mentoring', sessionId, userId);
     } catch (error) {
         sendJson(response, 502, { error: 'authorization_unavailable' });
 
@@ -351,7 +363,7 @@ async function handleTokenRequest(request, response) {
     }
 
     if (!entry) {
-        // Énóis said no (or the call does not exist / already ended).
+        // Énóis said no (or the room does not exist / already ended).
         sendJson(response, 403, { error: 'entry_denied' });
 
         return;

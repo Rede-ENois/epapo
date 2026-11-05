@@ -24,9 +24,15 @@ log() { echo "[epapo] $*"; }
 # Self-hosted conference name shown in the UI.
 : "${EPAPO_APP_NAME:=Epapo}"
 
+# Origin of the app that embeds Epapo and may ask for a screenshot when someone reports a
+# call (the Énóis app, e.g. https://enois.ia.br). Empty = no screenshot request is answered,
+# even from an embedded page. Never "*": the origin is the only thing that decides who gets
+# the image back.
+: "${EPAPO_CAPTURE_ORIGIN:=}"
+
 export EPAPO_PUBLIC_HOST EPAPO_XMPP_DOMAIN ENOIS_ENABLED
 
-log "public host: ${EPAPO_PUBLIC_HOST}  xmpp domain: ${EPAPO_XMPP_DOMAIN}  enois: ${ENOIS_ENABLED}"
+log "public host: ${EPAPO_PUBLIC_HOST}  xmpp domain: ${EPAPO_XMPP_DOMAIN}  enois: ${ENOIS_ENABLED}  capture: ${EPAPO_CAPTURE_ORIGIN:-off}"
 
 # --- interface_config.js ---------------------------------------------------
 # Copy the shipped default and patch the app name if provided.
@@ -58,6 +64,17 @@ mkdir -p "${WEB_ROOT}/epapo-runtime"
         echo "    config.enableUserRolesBasedOnToken = true;"
     fi
     echo "}"
+    if [ "${EPAPO_CAPTURE_ORIGIN}" != "" ]; then
+        # The capture handshake in custom.js only answers this origin. Set after config.js,
+        # before the app bundle, so it is in place before any postMessage can arrive. It sits
+        # outside the config block above because it does not depend on config existing.
+        # Only scheme://host[:port] is accepted: anything else would break the script.
+        if echo "${EPAPO_CAPTURE_ORIGIN}" | grep -Eq '^https?://[A-Za-z0-9.-]+(:[0-9]+)?$'; then
+            echo "window.EPAPO_CAPTURE_ORIGIN = '${EPAPO_CAPTURE_ORIGIN}';"
+        else
+            log "EPAPO_CAPTURE_ORIGIN ignorado: use scheme://host (ex.: https://enois.ia.br)"
+        fi
+    fi
 } > "${WEB_ROOT}/epapo-runtime/config.js"
 
 log "wrote ${WEB_ROOT}/epapo-runtime/config.js"

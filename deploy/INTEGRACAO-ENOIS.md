@@ -2,12 +2,15 @@
 
 Guia do contrato entre o **Énóis** (a rede) e o **Epapo** (a videoconferência
 própria). O Énóis continua dono da conta, da sessão e da **decisão de quem entra em
-qual chamada**; o Epapo só assina o JWT do Jitsi depois que o Énóis confirma a
-entrada.
+qual sala** — chamada ou sessão de mentoria; o Epapo só assina o JWT do Jitsi depois
+que o Énóis confirma a entrada.
 
 **Princípio:** o navegador nunca pede uma sala ao Epapo. Ele pede ao Énóis, que
-decide se aquela pessoa pode entrar naquela chamada e então troca a decisão por um
-JWT assinado pelo Epapo. Não existe caminho em que o cliente escolha a sala.
+decide se aquela pessoa pode entrar naquela sala e então troca a decisão por um JWT
+assinado pelo Epapo. Não existe caminho em que o cliente escolha a sala.
+
+Duas origens de sala, o mesmo contrato: **chamada** (`callId`) e **sessão de
+mentoria** (`sessionId`).
 
 - O gateway do Epapo **não fica exposto ao navegador**: o edge responde 404 em
   `/auth` (ver `deploy/nginx/edge.conf`). Só o backend do Énóis o alcança, pela rede
@@ -22,7 +25,7 @@ JWT assinado pelo Epapo. Não existe caminho em que o cliente escolha a sala.
 
 | Peça | Onde roda | Papel |
 | --- | --- | --- |
-| Énóis backend | VPS do Énóis | Decide quem entra em qual chamada; expõe a rota interna de autorização. |
+| Énóis backend | VPS do Énóis | Decide quem entra em qual sala (chamada ou mentoria); expõe as rotas internas de autorização. |
 | Énóis frontend | VPS do Énóis | Recebe `{ jwt, room }` do backend e monta o iframe. |
 | `auth-gateway` | Junto do Epapo | Pergunta ao Énóis e assina o JWT do Jitsi. Sem estado. |
 | Epapo (Jitsi) | VPS do Epapo | Sala, áudio, vídeo, chat. Valida o JWT no Prosody. |
@@ -30,6 +33,7 @@ JWT assinado pelo Epapo. Não existe caminho em que o cliente escolha a sala.
 ```
 navegador ──► Énóis frontend ──► Énóis backend
                                      │  POST /calls/{callId}/gateway/entry/{userId}
+                                     │  POST /mentoring/{sessionId}/gateway/entry/{userId}
                                      │  (X-Enois-Authorize)   ◄────┐
                                      ▼                             │
                                auth-gateway ─────────────────────┘
@@ -56,9 +60,16 @@ X-Epapo-Internal: <EPAPO_INTERNAL_TOKEN>
 { "callId": "call_7a23…", "userId": "user_123" }
 ```
 
-Só isso. `callId` e `userId` são as únicas informações aceitas; qualquer outra
-chave no corpo é ignorada — em particular, **`room` não é aceito**. A sala vem da
-resposta do Énóis.
+ou, para uma sessão de mentoria:
+
+```json
+{ "sessionId": "sess_9f01…", "userId": "user_123" }
+```
+
+Só isso. `userId` e **exatamente um** de `callId`/`sessionId` são as únicas
+informações aceitas; qualquer outra chave no corpo é ignorada — em particular,
+**`room` não é aceito**. A sala vem da resposta do Énóis. Mandar os dois ids (ou
+nenhum) é ambíguo e responde `400`.
 
 **Response 200:**
 
@@ -75,10 +86,10 @@ resposta do Énóis.
 | Status | `error` | Significado / o que fazer |
 | --- | --- | --- |
 | `401` | `unauthorized` | `X-Epapo-Internal` ausente ou errado. Erro de configuração, não do usuário. |
-| `400` | `invalid_request` | Faltou `callId` ou `userId`. |
+| `400` | `invalid_request` | Faltou `userId`, ou não veio exatamente um de `callId`/`sessionId`. |
 | `400` | `invalid_json` | Corpo malformado. |
 | `413` | `payload_too_large` | Corpo acima do teto. |
-| `403` | `entry_denied` | O Énóis negou a entrada (não é participante, chamada encerrada, sala inexistente). Não retentar. |
+| `403` | `entry_denied` | O Énóis negou a entrada (não é participante, chamada encerrada, sessão inexistente). Não retentar. |
 | `502` | `authorization_unavailable` | O Énóis não respondeu ou respondeu `5xx`. Falha de infra; retentar com backoff. |
 
 O gateway **não** devolve token quando o Énóis nega, quando está fora do ar, ou
@@ -89,10 +100,11 @@ distintas: negativa é `403` e definitiva, indisponibilidade é `502` e transit�
 
 ## 3. O lado do Énóis: a rota interna
 
-O gateway chama:
+O gateway chama uma das duas rotas, conforme o id que recebeu:
 
 ```
 POST /calls/{callId}/gateway/entry/{userId}
+POST /mentoring/{sessionId}/gateway/entry/{userId}
 X-Enois-Authorize: <ENOIS_AUTHORIZE_SECRET>
 ```
 
@@ -108,29 +120,35 @@ Sem segredo válido, `401`. Com segredo válido e entrada liberada, `200`:
 }
 ```
 
-Negativas: `404` (chamada não encontrada), `403` (não participa), `409` (chamada
-encerrada). O gateway trata qualquer resposta diferente de `200` como negativa, e
-`5xx` como indisponibilidade.
+Negativas: `404` (chamada/sessão não encontrada), `403` (não participa), `409`
+(chamada encerrada). O gateway trata qualquer resposta diferente de `200` como
+negativa, e `5xx` como indisponibilidade.
 
-O Énóis registra a entrada nesse momento (o participante passa a constar como
-presente e a chamada migra para `ACTIVE`). **A autorização não é uma consulta de
-leitura**: ela é o registro da entrada.
+Na chamada, o Énóis registra a entrada nesse momento (o participante passa a constar
+como presente e a chamada migra para `ACTIVE`). **A autorização não é uma consulta de
+leitura**: ela é o registro da entrada. Na mentoria, a rota só confere o vínculo de
+mentor ou mentorado com a sessão e devolve a sala — a sessão não tem estado de
+presença.
 
 ### 3.1. Chaves de configuração
 
 Énóis (`application.properties`):
 
 ```properties
-rede.calls.jitsi.url=https://meet.enois.ia.br
+rede.calls.epapo.url=https://meet.enois.ia.br
 rede.calls.epapo.gateway-url=http://auth-gateway:8090
 rede.calls.epapo.internal-token=${EPAPO_INTERNAL_TOKEN}
 rede.calls.epapo.timeout-millis=5000
 rede.calls.epapo.token-ttl-minutes=60
 rede.calls.gateway.authorize-token=${ENOIS_AUTHORIZE_SECRET}
+# opcional: host das salas de mentoria; vazio usa o host das chamadas
+rede.mentoring.room.base-url=
 ```
 
-Com `rede.calls.jitsi.url` ou o token vazios, a chamada responde "ainda estamos
-configurando tudo por aqui" em vez de falhar aberta.
+O nome antigo `rede.calls.jitsi.url` (env `REDE_CALLS_JITSI_URL`) continua sendo
+lido quando o novo não está definido. Com o host ou o token vazios, a chamada
+responde "ainda estamos configurando tudo por aqui" em vez de falhar aberta; a
+mentoria continua listando as sessões, mas entrar na sala responde `503`.
 
 ---
 
@@ -174,6 +192,34 @@ Epapo. **Nada de URL com token na barra de endereço.**
 - Minimizar, microfone, câmera e sair são os botões nativos da barra do Epapo; a
   chamada continua viva no minimize.
 
+### 4.1. Captura do momento da denúncia
+
+Quando alguém denuncia uma chamada, o Énóis pede **uma** fotografia do que está na
+tela naquele instante, para a moderação ver o que a pessoa viu. O painel é uma
+iframe de outro domínio e não lê nada de dentro dela, então quem tira a foto é o
+próprio Epapo, por `postMessage`.
+
+- O Énóis manda `{ type: "enois:call-capture-request", requestId }` para a iframe.
+- O Epapo responde uma única vez, para a origem registrada em
+  `EPAPO_CAPTURE_ORIGIN`, com `{ type: "enois:call-capture-response", requestId,
+  image }` (data URL JPEG) ou `{ type: "enois:call-capture-failed", requestId,
+  reason }` quando não há nada legível (só áudio, câmera desligada).
+- A imagem é uma folha com até quatro telas visíveis, no máximo 1280 px de lado.
+  **Não é gravação**: nada é capturado antes do pedido e nada fica guardado no
+  Epapo.
+
+Configuração (só no Epapo):
+
+```sh
+# Origem do app que embute o Epapo e pode pedir a captura. Vazio = nenhum pedido
+# é atendido. Nunca "*": a origem é o que decide quem recebe a imagem.
+EPAPO_CAPTURE_ORIGIN=https://enois.ia.br
+```
+
+O `entrypoint.sh` grava `window.EPAPO_CAPTURE_ORIGIN` antes do bundle do app; um
+valor que não seja `scheme://host[:porta]` é ignorado com aviso no log. Sem a
+variável, o handshake fica desligado — a denúncia do Énóis segue só com o relato.
+
 ---
 
 ## 5. O que vai dentro do JWT
@@ -197,8 +243,9 @@ nenhum: é gerado sob demanda e some quando a chamada acaba.
 
 ## 6. Regras de segurança
 
-- **O navegador nunca escolhe a sala.** Sem `callId` + `userId` autorizados pelo
-  Énóis não sai token. Adivinhar o nome de uma sala não serve para nada.
+- **O navegador nunca escolhe a sala.** Sem `callId`/`sessionId` + `userId`
+  autorizados pelo Énóis não sai token. Adivinhar o nome de uma sala não serve para
+  nada.
 - **Nenhum segredo de assinatura no frontend.** `JITSI_APP_SECRET`,
   `EPAPO_INTERNAL_TOKEN` e `ENOIS_AUTHORIZE_SECRET` existem só nos containers.
 - **O gateway não é uma superfície pública.** O edge responde 404 em `/auth`; o
@@ -209,6 +256,10 @@ nenhum: é gerado sob demanda e some quando a chamada acaba.
   pelo Énóis — nunca o corpo, o header nem o JWT.
 - **Negar por padrão.** Chamada encerrada, participante de fora, gateway sem
   segredo configurado e Énóis fora do ar resultam em recusa, não em acesso.
+- **A captura só responde à origem registrada.** `EPAPO_CAPTURE_ORIGIN` vazio
+  desliga o handshake; a mensagem de outra janela, de outra origem ou com outro
+  `requestId` é ignorada. A imagem vai para o Énóis, que a guarda como prova de
+  moderação — nunca é publicada.
 
 ---
 
@@ -217,9 +268,11 @@ nenhum: é gerado sob demanda e some quando a chamada acaba.
 Backend do Énóis:
 - [ ] Rota interna `POST /calls/{callId}/gateway/entry/{userId}` respondendo o JSON da seção 3.
 - [ ] Essa rota registra a entrada (presença/estado) — não é só leitura.
+- [ ] Rota interna `POST /mentoring/{sessionId}/gateway/entry/{userId}` respondendo o mesmo JSON, só para mentor e mentorado da sessão.
 - [ ] `rede.calls.epapo.gateway-url` aponta para o gateway na rede privada.
 - [ ] `EPAPO_INTERNAL_TOKEN` (Énóis → gateway) e `ENOIS_AUTHORIZE_SECRET` (gateway → Énóis) configurados e iguais aos do Epapo.
 - [ ] `403` do gateway vira "não é possível entrar"; `502` vira "tente de novo".
+- [ ] `EPAPO_CAPTURE_ORIGIN` no Epapo igual à origem do app (ex.: `https://enois.ia.br`).
 
 Frontend do Énóis:
 - [ ] Recebe `{ jwt, room }` do backend; nunca monta sala a partir de input.
@@ -253,6 +306,12 @@ curl -s -X POST http://auth-gateway:8090/auth/token \
   -H "X-Epapo-Internal: $EPAPO_INTERNAL_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"callId":"call_...","userId":"user_..."}' | jq '{room, expiresAt}'
+
+# 3b) o mesmo para uma sessão de mentoria
+curl -s -X POST http://auth-gateway:8090/auth/token \
+  -H "X-Epapo-Internal: $EPAPO_INTERNAL_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"sessionId":"sess_...","userId":"user_..."}' | jq '{room, expiresAt}'
 
 # 4) mesma chamada com um usuário de fora deve dar 403
 ```

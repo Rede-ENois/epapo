@@ -178,6 +178,44 @@ test('a consulta ao Énóis leva o segredo da ponte e o caminho do usuário', as
 });
 
 // ---------------------------------------------------------------------------
+// Mentoring sessions
+// ---------------------------------------------------------------------------
+
+test('sessão de mentoria consulta a rota de mentoria do Énóis', async () => {
+    resetEnois({
+        status: 200,
+        body: { room: 'rede-mentoria-abc', state: 'SCHEDULED', displayName: 'Mentor', moderator: true }
+    });
+    const response = await post('/auth/token', { 'X-Epapo-Internal': INTERNAL },
+        { sessionId: 'mentor_session_1', userId: 'user-1' });
+    const body = await response.json();
+    const { claims } = decode(body.jwt);
+
+    assert.equal(response.status, 200);
+    assert.equal(enoisCalls.length, 1);
+    assert.equal(enoisCalls[0].path, '/mentoring/mentor_session_1/gateway/entry/user-1');
+    assert.equal(enoisCalls[0].headers['x-enois-authorize'], BRIDGE);
+    assert.equal(claims.room, 'rede-mentoria-abc');
+});
+
+test('callId e sessionId juntos são ambíguos e recusados', async () => {
+    resetEnois();
+    const response = await post('/auth/token', { 'X-Epapo-Internal': INTERNAL },
+        { callId: 'call-1', sessionId: 'sess-1', userId: 'user-1' });
+
+    assert.equal(response.status, 400);
+    assert.equal(enoisCalls.length, 0);
+});
+
+test('nem callId nem sessionId é recusado', async () => {
+    resetEnois();
+    const response = await post('/auth/token', { 'X-Epapo-Internal': INTERNAL }, { userId: 'user-1' });
+
+    assert.equal(response.status, 400);
+    assert.equal(enoisCalls.length, 0);
+});
+
+// ---------------------------------------------------------------------------
 // Claims
 // ---------------------------------------------------------------------------
 
