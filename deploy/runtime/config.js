@@ -1825,24 +1825,19 @@ var config = {
 
     // Epapo <-> Énóis identity bridge.
     //
-    // Énóis already runs the account system for the network (opaque session token in the
-    // `enois_session` HttpOnly cookie). Instead of a second login, Epapo delegates identity to it:
-    // the auth gateway (deploy/auth-gateway) reads that same session token, asks the Énóis backend
-    // `GET /auth/me` over the private subnet who the user is, and mints the Jitsi JWT. No API key
-    // travels on the browser path: holding a valid Énóis session is the credential.
+    // Every join is authorized by Énóis, server to server:
     //
-    // Epapo is embedded by Énóis through the External API (iframe). The Énóis server
-    // calls the auth gateway (deploy/auth-gateway) with the user's session token and
-    // passes the minted JWT to the iframe:
+    //   1. the Énóis backend asks the auth gateway (deploy/auth-gateway) for a token,
+    //      sending { callId, userId } with the shared EPAPO_INTERNAL_TOKEN;
+    //   2. the gateway asks Énóis whether that person may enter that call and what
+    //      the room is (ENOIS_AUTHORIZE_SECRET); a "no" or an unreachable backend
+    //      means no token;
+    //   3. the gateway signs the JWT for exactly that room and answers the Énóis
+    //      backend, which hands it to the iframe (External API, `jwt` option).
     //
-    //   const jwt = await fetch('https://meet.enois.ia.br/auth/token', {
-    //       method: 'POST',
-    //       headers: { Authorization: `Bearer ${enoisSessionToken}`, 'X-Epapo-Room': room }
-    //   }).then(r => r.json()).then(d => d.jwt);
-    //   new JitsiMeetExternalAPI('meet.enois.ia.br', { roomName: room, jwt, parentNode });
-    //
-    // No tokenAuthUrl is needed for the embedded flow. It is set by the runtime config
-    // only if you also want to allow opening Epapo as a top-level page.
+    // The gateway is not reachable from the browser, accepts no session token from
+    // it, and never puts a JWT in a URL — so there is no tokenAuthUrl redirect.
+    // Opening Epapo as a top-level page is not supported.
 
     // You can put an array of values to target different entity types in the invite dialog.
     // Valid values are "phone", "room", "sip", "user", "videosipgw" and "email"

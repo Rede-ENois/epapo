@@ -1,14 +1,15 @@
 # Epapo auth gateway image.
 #
-# Tiny stateless Node service: no database, no build step, no native deps. It reads
-# the Énóis session token, validates it against the Énóis backend over the private
-# subnet, and mints the Jitsi JWT Prosody already trusts.
+# Tiny stateless Node service: no database, no build step, no native deps. It takes
+# { callId, userId } from the Énóis backend, confirms the entry with Énóis over the
+# private subnet, and only then mints the Jitsi JWT Prosody already trusts.
 
 FROM node:24-bookworm-slim
 
 WORKDIR /app
 
 COPY deploy/auth-gateway/server.js ./server.js
+COPY deploy/auth-gateway/server.test.js ./server.test.js
 
 ENV NODE_ENV=production \
     EPAPO_AUTH_PORT=8090

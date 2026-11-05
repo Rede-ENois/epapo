@@ -37,17 +37,20 @@ services:
     restart: unless-stopped
     environment:
       ENOIS_BACKEND_URL: ${ENOIS_BACKEND_URL:?set ENOIS_BACKEND_URL in .env}
+      ENOIS_AUTHORIZE_SECRET: ${ENOIS_AUTHORIZE_SECRET:?set ENOIS_AUTHORIZE_SECRET in .env}
+      EPAPO_INTERNAL_TOKEN: ${EPAPO_INTERNAL_TOKEN:?set EPAPO_INTERNAL_TOKEN in .env}
+      EPAPO_XMPP_DOMAIN: ${EPAPO_XMPP_DOMAIN:-meet.localhost}
       JITSI_APP_ID: ${JITSI_APP_ID:-epapo}
       JITSI_APP_SECRET: ${JITSI_APP_SECRET:?set JITSI_APP_SECRET in .env}
       JITSI_JWT_ISSUER: ${JITSI_JWT_ISSUER:-epapo}
       JITSI_JWT_AUDIENCE: ${JITSI_JWT_AUDIENCE:-jitsi}
       JITSI_JWT_TTL_SECONDS: ${JITSI_JWT_TTL_SECONDS:-3600}
-      EPAPO_PUBLIC_BASE_URL: https://${EPAPO_PUBLIC_HOST}
-      EPAPO_ALLOWED_ORIGINS: https://${EPAPO_PUBLIC_HOST}
       ENOIS_TIMEOUT_MS: ${ENOIS_TIMEOUT_MS:-5000}
     networks:
       - epapo
       - enois-private
+      # Not on the edge: see nginx/edge.conf. The Énóis backend reaches it through
+      # enois-private as http://auth-gateway:8090 (service name on that network).
 
   # --- Edge: TLS, network gate, reverse proxy. Bound to the private IP only. ----
   edge:
@@ -81,9 +84,16 @@ services:
       JIBRI_XMPP_PASSWORD: ${JIBRI_XMPP_PASSWORD:-unused}
       JWT_APP_ID: ${JITSI_APP_ID:-epapo}
       JWT_APP_SECRET: ${JITSI_APP_SECRET}
-      ENABLE_AUTH: "1"
-      ENABLE_GUESTS: "1"
+      # Only the gateway's issuer/audience are accepted; a token signed with the
+      # app secret but with different claims is refused.
+      JWT_ACCEPTED_ISSUERS: ${JITSI_JWT_ISSUER:-epapo}
+      JWT_ACCEPTED_AUDIENCES: ${JITSI_JWT_AUDIENCE:-jitsi}
+      # Every participant must present a token. No anonymous guests: authorization
+      # lives in Énóis, and the gateway is the only thing that can produce a token.
       AUTH_TYPE: jwt
+      ENABLE_AUTH: "1"
+      ENABLE_GUESTS: "0"
+      ENABLE_RECORDING: "0"
       JWT_ALLOW_EMPTY: "0"
     networks:
       - epapo

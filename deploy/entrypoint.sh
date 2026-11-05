@@ -50,15 +50,12 @@ mkdir -p "${WEB_ROOT}/epapo-runtime"
     echo "    config.bosh = 'https://${EPAPO_PUBLIC_HOST}${EPAPO_BOSH_PATH}';"
     echo "    config.websocket = 'wss://${EPAPO_PUBLIC_HOST}${EPAPO_WEBSOCKET_PATH}';"
     if [ "${ENOIS_ENABLED}" = "true" ]; then
-        # Énóis embeds Epapo through the External API: it fetches a JWT from the auth
-        # gateway (POST /auth/token) and passes it to the iframe, so no tokenAuthUrl
-        # redirect is needed. When EPAPO_TOKEN_AUTH_REDIRECT=true we additionally allow
-        # opening Epapo as a top-level page, routed through the gateway's /auth redirect.
+        # Énóis embeds Epapo through the External API: the Énóis backend asks the auth
+        # gateway for a JWT (server-to-server) and passes it to the iframe, so no
+        # tokenAuthUrl redirect is used. There is deliberately no redirect fallback:
+        # the gateway only answers the Énóis backend, and it never publishes a JWT in
+        # a URL. Opening Epapo as a top-level page is therefore not supported.
         echo "    config.enableUserRolesBasedOnToken = true;"
-        if [ "${EPAPO_TOKEN_AUTH_REDIRECT:-false}" = "true" ]; then
-            echo "    config.tokenAuthUrl = 'https://${EPAPO_PUBLIC_HOST}/auth?room={room}';"
-            echo "    config.tokenLogoutUrl = 'https://${EPAPO_PUBLIC_HOST}/auth/logout';"
-        fi
     fi
     echo "}"
 } > "${WEB_ROOT}/epapo-runtime/config.js"
