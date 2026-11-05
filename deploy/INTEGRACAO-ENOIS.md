@@ -1,16 +1,20 @@
 # Integração Énóis ↔ Epapo
 
-Guia para o time do **Énóis** (frontend e backend) conectar o **Epapo** — a
-videoconferência — à plataforma, usando a identidade que o Énóis já tem.
+Guia do contrato entre o **Énóis** (a rede) e o **Epapo** (a videoconferência
+própria). O Énóis continua dono da conta, da sessão e da **decisão de quem entra em
+qual chamada**; o Epapo só assina o JWT do Jitsi depois que o Énóis confirma a
+entrada.
 
-**Resumo:** o Énóis continua dono da conta e da sessão. O Epapo só confia na sessão
-do Énóis, valida no backend do Énóis pela subnet privada e devolve um JWT do Jitsi.
-Nada de chave de API, nada de segundo login, nenhum app.
+**Princípio:** o navegador nunca pede uma sala ao Epapo. Ele pede ao Énóis, que
+decide se aquela pessoa pode entrar naquela chamada e então troca a decisão por um
+JWT assinado pelo Epapo. Não existe caminho em que o cliente escolha a sala.
 
-- O Epapo roda na rede privada e **só é acessível a partir dos serviços do Énóis**
-  (ver `deploy/README.md`, seção 5).
-- O único contrato entre os dois é um endpoint HTTP do **auth gateway** do Epapo:
-  `POST /auth/token`.
+- O gateway do Epapo **não fica exposto ao navegador**: o edge responde 404 em
+  `/auth` (ver `deploy/nginx/edge.conf`). Só o backend do Énóis o alcança, pela rede
+  privada.
+- Dois segredos, ambos só entre servidores, ambos comparados em tempo constante:
+  - `EPAPO_INTERNAL_TOKEN` — Énóis → gateway.
+  - `ENOIS_AUTHORIZE_SECRET` — gateway → Énóis.
 
 ---
 
@@ -18,50 +22,51 @@ Nada de chave de API, nada de segundo login, nenhum app.
 
 | Peça | Onde roda | Papel |
 | --- | --- | --- |
-| Énóis backend | VPS do Énóis | Fonte da verdade da conta; expõe `GET /auth/me` (já existe). |
-| Énóis frontend | VPS do Énóis | Mostra a sala; embute o Epapo num iframe. |
-| Epapo (Jitsi) | VPS do Epapo | A videoconferência (sala, áudio, vídeo, chat). |
-| `auth-gateway` | Junto do Epapo | Traduz sessão Énóis → JWT do Jitsi. |
-
-Todos na **mesma subnet privada**. O cliente final (navegador) fala com o Énóis;
-o Énóis fala com o Epapo. O Epapo não é exposto à internet pública.
+| Énóis backend | VPS do Énóis | Decide quem entra em qual chamada; expõe a rota interna de autorização. |
+| Énóis frontend | VPS do Énóis | Recebe `{ jwt, room }` do backend e monta o iframe. |
+| `auth-gateway` | Junto do Epapo | Pergunta ao Énóis e assina o JWT do Jitsi. Sem estado. |
+| Epapo (Jitsi) | VPS do Epapo | Sala, áudio, vídeo, chat. Valida o JWT no Prosody. |
 
 ```
-                    ┌─────────────── subnet privada ───────────────┐
 navegador ──► Énóis frontend ──► Énóis backend
-                    │   (SSR/API)        │
-                    │                    │ GET /auth/me (valida sessão)
-                    ▼                    ▼
-              iframe com jwt      auth-gateway (Epapo) ──► prosody/jvb (Epapo)
+                                     │  POST /calls/{callId}/gateway/entry/{userId}
+                                     │  (X-Enois-Authorize)   ◄────┐
+                                     ▼                             │
+                               auth-gateway ─────────────────────┘
+                                     │  assina HS256 (JITSI_APP_SECRET)
+                                     ▼
+                                 prosody / jicofo / jvb
+navegador ── jwt no iframe ──────────────────────────────► Epapo
 ```
 
 ---
 
-## 2. Contrato: `POST /auth/token`
+## 2. Contrato: `POST /auth/token` (servidor → gateway)
 
-Único endpoint que vocês precisam chamar.
-
-**Endpoint:** `https://<host-do-epapo>/auth/token` (só alcançável de dentro da
-subnet).
+Chamado **somente pelo backend do Énóis**. `X-Epapo-Internal` precisa bater com
+`EPAPO_INTERNAL_TOKEN`; sem isso a resposta é `401` e nada é assinado.
 
 **Request:**
 
-| Header | Obrigatório | Valor |
-| --- | --- | --- |
-| `Authorization` | sim* | `Bearer <token de sessão do Énóis>` |
-| `X-Epapo-Room` | recomendado | o nome da sala (sem barra, ex.: `rede-mentoria-abc123`) |
+```http
+POST /auth/token
+Content-Type: application/json
+X-Epapo-Internal: <EPAPO_INTERNAL_TOKEN>
 
-\* Alternativas aceitas em vez do `Authorization`: `X-Session-Token: <token>` ou
-`X-Enois-Session: <token>`. Use o mesmo token que o Énóis já entrega em
-`enois_session` / `X-Session-Token` — **não invente um novo**.
+{ "callId": "call_7a23…", "userId": "user_123" }
+```
+
+Só isso. `callId` e `userId` são as únicas informações aceitas; qualquer outra
+chave no corpo é ignorada — em particular, **`room` não é aceito**. A sala vem da
+resposta do Énóis.
 
 **Response 200:**
 
 ```json
 {
   "jwt": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-  "expiresAt": "2026-11-04T23:00:30.000Z",
-  "user": { "id": "user_123", "name": "Fulano", "email": "fulano@exemplo.br" }
+  "room": "chamada-fffd0e5c",
+  "expiresAt": "2026-11-04T23:00:30.000Z"
 }
 ```
 
@@ -69,77 +74,86 @@ subnet).
 
 | Status | `error` | Significado / o que fazer |
 | --- | --- | --- |
-| `401` | `unauthenticated` | Sessão ausente, inválida ou expirada. Mandar o usuário logar de novo no Énóis. |
-| `502` | `identity_provider_unavailable` | Backend do Énóis não respondeu. Retentar com backoff; é falha de infra, não do usuário. |
-| `403` | `forbidden` | Só se `EPAPO_INTERNAL_TOKEN` estiver configurado e o header `X-Epapo-Internal` faltar/errar. |
+| `401` | `unauthorized` | `X-Epapo-Internal` ausente ou errado. Erro de configuração, não do usuário. |
+| `400` | `invalid_request` | Faltou `callId` ou `userId`. |
+| `400` | `invalid_json` | Corpo malformado. |
+| `413` | `payload_too_large` | Corpo acima do teto. |
+| `403` | `entry_denied` | O Énóis negou a entrada (não é participante, chamada encerrada, sala inexistente). Não retentar. |
+| `502` | `authorization_unavailable` | O Énóis não respondeu ou respondeu `5xx`. Falha de infra; retentar com backoff. |
 
-O JWT vale `JITSI_JWT_TTL_SECONDS` (padrão 1h). O `user.id` vira o sujeito
-(`sub`) da sala; `name`/`email` são o que aparece e identifica o participante.
+O gateway **não** devolve token quando o Énóis nega, quando está fora do ar, ou
+quando a resposta não traz sala. Negativa e indisponibilidade são situações
+distintas: negativa é `403` e definitiva, indisponibilidade é `502` e transitória.
 
 ---
 
-## 3. Onde chamar (fluxo do Énóis)
+## 3. O lado do Énóis: a rota interna
 
-O Epapo **confia cegamente** no que o Énóis já autenticou. A regra de ouro: quem
-chama o gateway é um componente do Énóis que **já tem o usuário logado**.
+O gateway chama:
 
-### 3.1. Backend/SSR (recomendado)
+```
+POST /calls/{callId}/gateway/entry/{userId}
+X-Enois-Authorize: <ENOIS_AUTHORIZE_SECRET>
+```
 
-A sessão nunca vai ao navegador; o servidor do Énóis troca por um JWT e devolve só
-o `jwt` para a tela.
+Sem segredo válido, `401`. Com segredo válido e entrada liberada, `200`:
 
-```ts
-// servidor do Énóis (ex.: action/handler com o token de sessão em mãos)
-export async function getEpapoJwt(sessionToken: string, room: string) {
-  const res = await fetch('https://meet.enois.ia.br/auth/token', {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${sessionToken}`,
-      'X-Epapo-Room': room,
-    },
-  });
-  if (res.status === 401) throw new Error('Sessão inválida');
-  if (!res.ok) throw new Error('Epapo indisponível');
-  return (await res.json()) as { jwt: string; expiresAt: string };
+```json
+{
+  "callId": "call_7a23…",
+  "room": "chamada-fffd0e5c",
+  "state": "ACTIVE",
+  "displayName": "Fulano",
+  "moderator": true
 }
 ```
 
-### 3.2. Frontend (browser)
+Negativas: `404` (chamada não encontrada), `403` (não participa), `409` (chamada
+encerrada). O gateway trata qualquer resposta diferente de `200` como negativa, e
+`5xx` como indisponibilidade.
 
-Se o token de sessão já estiver útil no cliente (ex.: após o login), chame direto.
-Como o cookie `enois_session` é `HttpOnly`, o browser não lê o token — então use
-`credentials: 'include'` **só se o Epapo estiver no mesmo domínio-pai** do front.
-Caso contrário, prefira **3.1**.
+O Énóis registra a entrada nesse momento (o participante passa a constar como
+presente e a chamada migra para `ACTIVE`). **A autorização não é uma consulta de
+leitura**: ela é o registro da entrada.
 
-```ts
-const { jwt } = await fetch('https://meet.enois.ia.br/auth/token', {
-  method: 'POST',
-  credentials: 'include',                 // envia o cookie enois_session (same-site)
-  headers: { 'X-Epapo-Room': room },
-}).then(r => r.json());
+### 3.1. Chaves de configuração
+
+Énóis (`application.properties`):
+
+```properties
+rede.calls.jitsi.url=https://meet.enois.ia.br
+rede.calls.epapo.gateway-url=http://auth-gateway:8090
+rede.calls.epapo.internal-token=${EPAPO_INTERNAL_TOKEN}
+rede.calls.epapo.timeout-millis=5000
+rede.calls.epapo.token-ttl-minutes=60
+rede.calls.gateway.authorize-token=${ENOIS_AUTHORIZE_SECRET}
 ```
 
-> Em outro domínio, cookie HttpOnly não cruza site. Nesse caso o caminho é sempre
-> **3.1** (o servidor do Énóis repassa o token no header `Authorization`).
+Com `rede.calls.jitsi.url` ou o token vazios, a chamada responde "ainda estamos
+configurando tudo por aqui" em vez de falhar aberta.
 
 ---
 
 ## 4. Embutindo a sala (iframe / External API)
 
-Depois de obter o `jwt`, monte o iframe com a **External API** do Epapo. Ela já vem
-no bundle, não precisa instalar nada de terceiro.
+O front do Énóis pede `{ jwt, room }` ao próprio backend e monta a External API do
+Epapo. **Nada de URL com token na barra de endereço.**
 
 ```html
 <div id="epapo-container" style="height: 480px"></div>
 <script src="https://meet.enois.ia.br/libs/external_api.min.js"></script>
 <script>
+  // { jwt, room } vieram do backend do Énóis, nunca de input do usuário
   const api = new JitsiMeetExternalAPI('meet.enois.ia.br', {
-    roomName: room,                 // o mesmo de X-Epapo-Room
-    jwt,                            // veio do POST /auth/token
+    roomName: room,
+    jwt,
     parentNode: document.getElementById('epapo-container'),
     configOverwrite: {
-      startWithAudioMuted: true,
       prejoinPageEnabled: false,
+      disableDeepLinking: true,
+      p2p: { enabled: false },
+      startWithAudioMuted: false,
+      startWithVideoMuted: false,
     },
     interfaceConfigOverwrite: {
       DISABLE_JOIN_LEAVE_NOTIFICATIONS: true,
@@ -150,124 +164,117 @@ no bundle, não precisa instalar nada de terceiro.
 </script>
 ```
 
-- `roomName` e `X-Epapo-Room` devem ser **iguais** — o JWT é emitido para aquela sala.
-- `api.executeCommand('jwt', novoJwt)` troca o token sem derrubar a chamada.
-- `api.dispose()` ao sair; recrie o iframe só quando o usuário reabrir a sala.
-
-Se você não usa a External API (ex.: abre a sala numa página inteira), a URL é
-`https://meet.enois.ia.br/<room>`, mas aí é preciso o redirect opcional descrito na
-seção 7 do `deploy/README.md` (`EPAPO_TOKEN_AUTH_REDIRECT=true`). Para o uso
-embutido, **não** ative isso.
+- `roomName` é o `room` que veio do backend — o JWT está preso a ele. Se os dois
+  não baterem, o Prosody recusa a entrada ("não está autorizado a entrar nesta
+  chamada").
+- `p2p: { enabled: false }` força o tráfego pelo JVB do Epapo. Sem isso o navegador
+  tenta conexão direta e a chamada não é mediação do servidor.
+- `api.dispose()` ao sair. Para trocar o token sem derrubar a chamada:
+  `api.executeCommand('jwt', novoJwt)`.
+- Minimizar, microfone, câmera e sair são os botões nativos da barra do Epapo; a
+  chamada continua viva no minimize.
 
 ---
 
-## 5. Salas: o que mudar no backend do Énóis
+## 5. O que vai dentro do JWT
 
-O backend já modela salas de mentoria (`MentoringRooms`) com uma base configurável:
-`rede.mentoring.jitsi.base-url`. Para apontar para o Epapo:
+Assinado HS256 com `JITSI_APP_SECRET` (o mesmo do Prosody):
 
-```properties
-rede.mentoring.jitsi.base-url=https://meet.enois.ia.br
-```
-
-Com isso, `POST /mentoring/...` passa a gerar links `https://meet.enois.ia.br/<sala>`
-em vez de `https://meet.jit.si/<sala>`. Os `roomMode` atuais continuam válidos:
-
-| `roomMode` | Sala | Observação |
+| Claim | Valor | Por quê |
 | --- | --- | --- |
-| `JITSI_SESSION` | `rede-mentoria-<sessionId>` | Padrão; uma sala por sessão. |
-| `JITSI_PERMANENT` | `rede-mentor-<mentorId>` (ou `jitsiRoom` do mentor) | Link fixo. |
-| `CUSTOM` | link externo (Meet/Zoom) | Não passa pelo Epapo. |
+| `aud` | `jitsi` | precisa estar em `asap_accepted_audiences` do Prosody |
+| `iss` | `epapo` | precisa estar em `asap_accepted_issuers` |
+| `sub` | domínio XMPP (`EPAPO_XMPP_DOMAIN`) | o Jitsi espera o domínio aqui, não o usuário |
+| `room` | sala autorizada pelo Énóis | prende o token a uma sala só |
+| `context.user.id` / `name` / `moderator` | do Énóis | identidade e papel vêm do banco do Énóis |
+| `context.features.*` | gravação, transmissão, chamada externa e transcrição = `false` | não gravar nem transmitir por padrão |
+| `context.room.regex` | `false` | a sala é um nome exato, não um padrão |
 
-**Recomendação:** no modo embutido, a URL da sala é só o identificador; a entrada
-acontece com o `jwt`. Mantenha a mesma string de sala nos dois lados
-(`roomName`/`X-Epapo-Room`/`base-url`) para não liberar o usuário na sala errada.
-
-> Edições comuns de sala (renomear, excluir) não precisam de aviso ao Epapo: como no
-> Jitsi não há "criar sala", qualquer nome vira sala quando alguém entra, e salas
-> vazias se desfazem sozinhas. O Epapo não guarda estado de sala.
-
-### 5.1. Dial-in (opcional)
-
-`JitsiDialInGateway` usa a API pública do Jitsi (`meet.jit.si`) para números/PIN.
-Numa instância própria do Epapo isso **não existe** — desligue a feature de discagem
-na UI do Énóis para salas `JITSI_*`, ou trate "sem números" como o caso normal (o
-componente `SessionRoom` já mostra a nota quando a lista vem vazia).
+O token vale `JITSI_JWT_TTL_SECONDS` (padrão 1h). Ele não é guardado em lugar
+nenhum: é gerado sob demanda e some quando a chamada acaba.
 
 ---
 
-## 6. Regras de segurança (o time do Énóis)
+## 6. Regras de segurança
 
-- **Só chame o gateway de um contexto autenticado do Énóis.** O Epapo não reautentica
-  — quem tem um token de sessão válido do Énóis entra. Não exponha `/auth/token` a
-  usuários anônimos do front, nem aceite um token vindo de fora do Énóis.
-- **Nunca logue o token de sessão nem o JWT.** Ambos são credenciais bearer.
-- **Não persista o JWT no banco.** Ele é curto (1h) e derivado; gere sob demanda.
-- **Uma sala por contexto.** Use `X-Epapo-Room` com o mesmo nome que o Énóis usa na
-  URL para evitar que o JWT de uma sala sirva em outra (o JWT é emitido para a sala
-  pedida).
-- **Subnet fechada:** o Epapo recusa IP fora das faixas privadas no edge. Se o Énóis
-  mudar de sub-rede, atualize `allow`/`set_real_ip_from` em `deploy/nginx/edge.conf`
-  do lado do Epapo.
+- **O navegador nunca escolhe a sala.** Sem `callId` + `userId` autorizados pelo
+  Énóis não sai token. Adivinhar o nome de uma sala não serve para nada.
+- **Nenhum segredo de assinatura no frontend.** `JITSI_APP_SECRET`,
+  `EPAPO_INTERNAL_TOKEN` e `ENOIS_AUTHORIZE_SECRET` existem só nos containers.
+- **O gateway não é uma superfície pública.** O edge responde 404 em `/auth`; o
+  gateway não escuta no IP público.
+- **Não gravar nem transmitir por padrão.** O token desliga as três features; o
+  Prosody roda com `ENABLE_RECORDING=0`.
+- **Não logar token nem segredo.** O gateway loga só o motivo (`error`) devolvido
+  pelo Énóis — nunca o corpo, o header nem o JWT.
+- **Negar por padrão.** Chamada encerrada, participante de fora, gateway sem
+  segredo configurado e Énóis fora do ar resultam em recusa, não em acesso.
 
 ---
 
 ## 7. Checklist de integração
 
 Backend do Énóis:
-- [ ] `rede.mentoring.jitsi.base-url=https://meet.enois.ia.br`
-- [ ] Endpoint interno que chama `POST /auth/token` com o token de sessão do usuário.
-- [ ] Retorno `401` → fluxo de re-login; `502` → retry com backoff.
-- [ ] Repassa `{ jwt, room }` ao front (ou renderiza o iframe no SSR).
+- [ ] Rota interna `POST /calls/{callId}/gateway/entry/{userId}` respondendo o JSON da seção 3.
+- [ ] Essa rota registra a entrada (presença/estado) — não é só leitura.
+- [ ] `rede.calls.epapo.gateway-url` aponta para o gateway na rede privada.
+- [ ] `EPAPO_INTERNAL_TOKEN` (Énóis → gateway) e `ENOIS_AUTHORIZE_SECRET` (gateway → Énóis) configurados e iguais aos do Epapo.
+- [ ] `403` do gateway vira "não é possível entrar"; `502` vira "tente de novo".
 
 Frontend do Énóis:
-- [ ] Carrega `https://meet.enois.ia.br/libs/external_api.min.js`.
-- [ ] Cria `JitsiMeetExternalAPI` com `roomName` + `jwt`.
-- [ ] `dispose()` ao desmontar/sair; renova o JWT via `executeCommand('jwt', …)` antes de expirar.
-- [ ] Discagem (dial-in) desabilitada para salas do Epapo.
+- [ ] Recebe `{ jwt, room }` do backend; nunca monta sala a partir de input.
+- [ ] `JitsiMeetExternalAPI` com `roomName` + `jwt` + `p2p.enabled=false`.
+- [ ] `dispose()` ao desmontar; renova o JWT via `executeCommand('jwt', …)` antes de expirar.
+- [ ] Discagem (dial-in) desabilitada para salas do Epapo (não existe instância própria).
 
 Infra:
-- [ ] Énóis e Epapo na mesma subnet privada.
-- [ ] `ENOIS_BACKEND_URL` do gateway aponta para o backend do Énóis (IP privado, com `/api`).
-- [ ] `JITSI_APP_ID`/`JITSI_APP_SECRET` iguais entre o gateway e o Prosody do Epapo.
+- [ ] Énóis e Epapo na mesma rede privada; `auth-gateway` alcançável só pelo Énóis.
+- [ ] `JITSI_APP_ID`/`JITSI_APP_SECRET` iguais no gateway e no Prosody.
+- [ ] `EPAPO_XMPP_DOMAIN` igual ao `XMPP_DOMAIN` do Prosody (vai no `sub`).
+- [ ] `JWT_ACCEPTED_ISSUERS=epapo` e `JWT_ACCEPTED_AUDIENCES=jitsi` no Prosody.
 - [ ] DNS interno de `meet.enois.ia.br` resolve só na rede do Énóis.
 
 ---
 
 ## 8. Testando rápido
 
-De um host da subnet privada (dentro da VPS do Énóis):
+De dentro da rede privada:
 
 ```bash
-# 1) saúde do gateway
-curl -s https://meet.enois.ia.br/auth/healthz        # {"status":"ok"}
+# 1) saúde do gateway (o gateway não é exposto; rode este curl de dentro da rede)
+curl -s http://auth-gateway:8090/healthz        # {"status":"ok"}
 
-# 2) trocar uma sessão real por um JWT (use um token de sessão válido)
-curl -s -X POST https://meet.enois.ia.br/auth/token \
-  -H "Authorization: Bearer $ENOIS_SESSION" \
-  -H "X-Epapo-Room: rede-mentoria-teste" | jq .
+# 2) gateway sem segredo interno não assina nada
+curl -s -o /dev/null -w '%{http_code}\n' -X POST http://auth-gateway:8090/auth/token \
+  -H 'Content-Type: application/json' -d '{"callId":"x","userId":"y"}'   # 401
 
-# 3) sessão inválida deve dar 401
-curl -s -o /dev/null -w '%{http_code}\n' -X POST https://meet.enois.ia.br/auth/token \
-  -H "Authorization: Bearer invalido"
+# 3) com o segredo, e um callId/userId reais, sai um JWT
+curl -s -X POST http://auth-gateway:8090/auth/token \
+  -H "X-Epapo-Internal: $EPAPO_INTERNAL_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"callId":"call_...","userId":"user_..."}' | jq '{room, expiresAt}'
+
+# 4) mesma chamada com um usuário de fora deve dar 403
 ```
 
-Se o passo 2 devolver `jwt`, o contrato está fechado. O passo 3 deve devolver `401`.
+O passo 3 devolve `jwt` + `room`; o passo 4 devolve `403 entry_denied`.
 
 ---
 
 ## 9. Perguntas frequentes
 
-**Preciso de uma chave de API?** Não. A credencial é a sessão do próprio usuário.
+**Preciso de uma chave de API?** Não. O Énóis chama o gateway com um segredo
+interno de servidor para servidor, não com uma sessão de usuário.
 
-**O Epapo guarda usuários?** Não. O gateway é stateless; o Énóis é a fonte da verdade.
+**O Epapo guarda usuários?** Não. O gateway é stateless; o Énóis é a fonte da
+verdade de quem existe e quem entra.
 
-**E se o usuário deslogar no meio da chamada?** O JWT já emitido continua válido até
-expirar (≤ `JITSI_JWT_TTL_SECONDS`). Para cortar na hora, o Énóis pode encerrar o
-iframe; o gateway para de emitir novos tokens assim que a sessão some do backend.
+**E se o usuário sair da chamada no meio?** O JWT já emitido vale até expirar (≤
+`JITSI_JWT_TTL_SECONDS`), mas o Énóis controla a chamada: encerrar a chamada
+impede novas entradas na hora, e o front derruba o iframe.
 
-**Dá pra usar num domínio diferente do front?** Sim, mas use o fluxo server-side
-(seção 3.1): cookie HttpOnly não cruza site.
+**Dá pra entrar pela URL `https://meet.enois.ia.br/<sala>`?** Não. Não existe mais
+redirect que injete token pela URL — esse caminho foi removido de propósito. A
+entrada é sempre pelo iframe com o JWT do Énóis.
 
-**Mobile?** Não há app. O Epapo é web (responsivo) e embutido como os demais. Em
-navegador mobile o Énóis usa o próprio web app.
+**Mobile?** Não há app. O Epapo é web (responsivo) e é embutido como os demais.
