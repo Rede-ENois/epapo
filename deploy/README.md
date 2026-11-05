@@ -22,8 +22,9 @@ servidor-a-servidor do começo ao fim: o navegador nunca pede sala ao Epapo.
 
 ```
 Énóis backend  ──POST /auth/token──►  auth-gateway
-   │  X-Epapo-Internal + { callId, userId }        │
-   │                                               │ POST /calls/{callId}/gateway/entry/{userId}
+   │  X-Epapo-Internal + { callId }
+   │  ou { sessionId }, + userId                   │ POST /calls/{callId}/gateway/entry/{userId}
+   │                                               │ POST /mentoring/{sessionId}/gateway/entry/{userId}
    │                                               │ (X-Enois-Authorize, subnet privada)
    │                                               ▼
    │                                          Énóis backend
@@ -41,9 +42,9 @@ Prosody valida o JWT (mod_auth_token)
 
 Pontos importantes:
 
-- **A sala não vem do cliente.** O browser manda só `callId` + `userId` ao próprio
-  Énóis; a sala, o nome e o papel de moderador vêm da resposta do Énóis. Não existe
-  "me dá um token para a sala X".
+- **A sala não vem do cliente.** O browser manda só `callId` — ou `sessionId`, numa
+  sessão de mentoria — + `userId` ao próprio Énóis; a sala, o nome e o papel de
+  moderador vêm da resposta do Énóis. Não existe "me dá um token para a sala X".
 - **Duas credenciais, ambas só entre servidores:** `EPAPO_INTERNAL_TOKEN` (Énóis →
   gateway) e `ENOIS_AUTHORIZE_SECRET` (gateway → Énóis). Comparadas em tempo
   constante; faltando qualquer uma, a resposta é recusa.
@@ -63,7 +64,7 @@ alcançável pelo navegador.
 
 | Rota | Uso |
 | --- | --- |
-| `POST /auth/token` | **Única rota de negócio.** Recebe `{ callId, userId }` com `X-Epapo-Internal` e devolve `{ jwt, room, expiresAt }`. |
+| `POST /auth/token` | **Única rota de negócio.** Recebe `{ callId, userId }` (chamada) ou `{ sessionId, userId }` (mentoria) com `X-Epapo-Internal` e devolve `{ jwt, room, expiresAt }`. |
 | `GET /healthz` | Healthcheck. |
 | qualquer outra | `404`. Não há redirect, nem leitura de cookie, nem token por URL. |
 
@@ -220,6 +221,7 @@ O backend do Énóis é quem fala com o gateway; o navegador só recebe `{ jwt, 
 
 ```ts
 // backend do Énóis: já sabe qual usuário está pedindo e qual é a chamada
+// (numa sessão de mentoria, o corpo é { sessionId, userId })
 const res = await fetch('http://auth-gateway:8090/auth/token', {
   method: 'POST',
   headers: {
@@ -275,7 +277,7 @@ O JWT vale `JITSI_JWT_TTL_SECONDS` (padrão 1h). Antes de expirar, o backend do
 
 | Variável | Obrigatória | Descrição |
 | --- | --- | --- |
-| `ENOIS_BACKEND_URL` | sim | Origem do backend do Énóis, **sem** `/api` (ex.: `http://10.0.0.10:8081`). O gateway chama `/calls/…` na raiz. |
+| `ENOIS_BACKEND_URL` | sim | Origem do backend do Énóis, **sem** `/api` (ex.: `http://10.0.0.10:8081`). O gateway chama `/calls/…` e `/mentoring/…` na raiz. |
 | `ENOIS_AUTHORIZE_SECRET` | sim | Segredo gateway → Énóis (`X-Enois-Authorize`). Gere com `openssl rand -hex 32`. |
 | `EPAPO_INTERNAL_TOKEN` | sim | Segredo Énóis → gateway (`X-Epapo-Internal`). Gere com `openssl rand -hex 32`. |
 | `EPAPO_XMPP_DOMAIN` | sim | Domínio XMPP do Prosody. Vai no `sub` do JWT. |
