@@ -290,6 +290,17 @@ Sem `ENOIS_AUTHORIZE_SECRET`, `EPAPO_INTERNAL_TOKEN`, `ENOIS_BACKEND_URL`,
 `JITSI_APP_SECRET` ou `EPAPO_XMPP_DOMAIN` o processo **não sobe** — falha alta em
 vez de recusa silenciosa.
 
+### Captura do momento da denúncia
+
+| Variável | Obrigatória | Descrição |
+| --- | --- | --- |
+| `EPAPO_CAPTURE_ORIGIN` | não | Origem do app que embute o Epapo e pode pedir **uma** captura de tela quando alguém denuncia uma chamada (ex.: `https://enois.ia.br`). Vazio = nenhum pedido é atendido. Nunca `*`. |
+
+A captura é pedida por `postMessage` (`enois:call-capture-request`) e respondida
+uma única vez, só para essa origem. Não é gravação: nada é capturado antes do
+pedido e nada fica guardado no Epapo. Detalhes em
+[`INTEGRACAO-ENOIS.md`](INTEGRACAO-ENOIS.md#41-captura-do-momento-da-denúncia).
+
 ---
 
 ## 9. Operação

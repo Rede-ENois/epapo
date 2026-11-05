@@ -174,6 +174,34 @@ Epapo. **Nada de URL com token na barra de endereço.**
 - Minimizar, microfone, câmera e sair são os botões nativos da barra do Epapo; a
   chamada continua viva no minimize.
 
+### 4.1. Captura do momento da denúncia
+
+Quando alguém denuncia uma chamada, o Énóis pede **uma** fotografia do que está na
+tela naquele instante, para a moderação ver o que a pessoa viu. O painel é uma
+iframe de outro domínio e não lê nada de dentro dela, então quem tira a foto é o
+próprio Epapo, por `postMessage`.
+
+- O Énóis manda `{ type: "enois:call-capture-request", requestId }` para a iframe.
+- O Epapo responde uma única vez, para a origem registrada em
+  `EPAPO_CAPTURE_ORIGIN`, com `{ type: "enois:call-capture-response", requestId,
+  image }` (data URL JPEG) ou `{ type: "enois:call-capture-failed", requestId,
+  reason }` quando não há nada legível (só áudio, câmera desligada).
+- A imagem é uma folha com até quatro telas visíveis, no máximo 1280 px de lado.
+  **Não é gravação**: nada é capturado antes do pedido e nada fica guardado no
+  Epapo.
+
+Configuração (só no Epapo):
+
+```sh
+# Origem do app que embute o Epapo e pode pedir a captura. Vazio = nenhum pedido
+# é atendido. Nunca "*": a origem é o que decide quem recebe a imagem.
+EPAPO_CAPTURE_ORIGIN=https://enois.ia.br
+```
+
+O `entrypoint.sh` grava `window.EPAPO_CAPTURE_ORIGIN` antes do bundle do app; um
+valor que não seja `scheme://host[:porta]` é ignorado com aviso no log. Sem a
+variável, o handshake fica desligado — a denúncia do Énóis segue só com o relato.
+
 ---
 
 ## 5. O que vai dentro do JWT
@@ -209,6 +237,10 @@ nenhum: é gerado sob demanda e some quando a chamada acaba.
   pelo Énóis — nunca o corpo, o header nem o JWT.
 - **Negar por padrão.** Chamada encerrada, participante de fora, gateway sem
   segredo configurado e Énóis fora do ar resultam em recusa, não em acesso.
+- **A captura só responde à origem registrada.** `EPAPO_CAPTURE_ORIGIN` vazio
+  desliga o handshake; a mensagem de outra janela, de outra origem ou com outro
+  `requestId` é ignorada. A imagem vai para o Énóis, que a guarda como prova de
+  moderação — nunca é publicada.
 
 ---
 
@@ -220,6 +252,7 @@ Backend do Énóis:
 - [ ] `rede.calls.epapo.gateway-url` aponta para o gateway na rede privada.
 - [ ] `EPAPO_INTERNAL_TOKEN` (Énóis → gateway) e `ENOIS_AUTHORIZE_SECRET` (gateway → Énóis) configurados e iguais aos do Epapo.
 - [ ] `403` do gateway vira "não é possível entrar"; `502` vira "tente de novo".
+- [ ] `EPAPO_CAPTURE_ORIGIN` no Epapo igual à origem do app (ex.: `https://enois.ia.br`).
 
 Frontend do Énóis:
 - [ ] Recebe `{ jwt, room }` do backend; nunca monta sala a partir de input.

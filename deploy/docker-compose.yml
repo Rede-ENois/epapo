@@ -22,6 +22,8 @@ services:
       EPAPO_XMPP_DOMAIN: ${EPAPO_XMPP_DOMAIN:-meet.localhost}
       EPAPO_APP_NAME: ${EPAPO_APP_NAME:-Epapo}
       ENOIS_ENABLED: ${ENOIS_ENABLED:-true}
+      # Origin allowed to ask for the screenshot of a reported call. Empty = no capture.
+      EPAPO_CAPTURE_ORIGIN: ${EPAPO_CAPTURE_ORIGIN:-}
       EPAPO_AUTH_GATEWAY_URL: http://auth-gateway:8090
     depends_on:
       - auth-gateway
