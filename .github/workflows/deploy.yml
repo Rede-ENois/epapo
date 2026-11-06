@@ -150,6 +150,27 @@ jobs:
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: [self-hosted, enois, docker-prod4]
     steps:
+      # Primeiro passo: nada aqui pode rodar com configuração pela metade. O host
+      # público vai para o Prosody de cada container e para o health check, então
+      # vazio não é "usa o padrão" — é um deploy que sobe sem saber onde atende.
+      - name: ✅ Conferir configuração de produção
+        env:
+          EPAPO_PUBLIC_HOST: ${{ vars.EPAPO_PUBLIC_HOST }}
+          ENOIS_BACKEND_URL: ${{ vars.ENOIS_BACKEND_URL_PROD }}
+          EPAPO_NODE3_PUBLIC_IP: ${{ vars.EPAPO_NODE3_PUBLIC_IP }}
+        run: |
+          set -euo pipefail
+          missing=""
+          for name in EPAPO_PUBLIC_HOST ENOIS_BACKEND_URL EPAPO_NODE3_PUBLIC_IP; do
+            if [ -z "${!name:-}" ]; then
+              missing="${missing} ${name}"
+            fi
+          done
+          if [ -n "${missing}" ]; then
+            echo "::error::Variáveis de repositório ausentes:${missing}"
+            exit 1
+          fi
+
       # Deploy sempre via Portainer STACK (nunca container avulso).
       #
       # Stack "epapo-prod" (id 354) bootstrada manualmente em 2026-11-06 no
@@ -301,14 +322,6 @@ jobs:
           EPAPO_PUBLIC_HOST: ${{ vars.EPAPO_PUBLIC_HOST }}
         run: |
           set -euo pipefail
-
-          # O host público é configuração, não código: sem ele o deploy não tem
-          # como provar que subiu, e um health check contra um host fixo passaria
-          # a mentir no dia em que o domínio mudasse.
-          if [ -z "${EPAPO_PUBLIC_HOST:-}" ]; then
-            echo "::error::A variável EPAPO_PUBLIC_HOST não está definida no repositório."
-            exit 1
-          fi
 
           for i in $(seq 1 15); do
             if curl -sf --max-time 10 "https://${EPAPO_PUBLIC_HOST}/healthz"; then
