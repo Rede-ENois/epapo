@@ -150,7 +150,10 @@ jobs:
         ./gradlew :sdk:clean
         ./gradlew :sdk:assembleRelease
     - run: |
-        git config --global --add safe.directory /__w/jitsi-meet/jitsi-meet
+        # O caminho do workspace vem do repositório, não do nome do upstream: o
+        # fork roda em /__w/epapo/epapo e um caminho fixo deixa o git recusando
+        # o diretório por "dubious ownership".
+        git config --global --add safe.directory "$GITHUB_WORKSPACE"
         git clean -dfx
   ios-sdk-build:
     name: Build mobile SDK (iOS)
