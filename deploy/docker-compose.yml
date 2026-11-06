@@ -69,6 +69,15 @@ services:
     restart: unless-stopped
     environment:
       PUBLIC_URL: https://${EPAPO_PUBLIC_HOST}
+      # O domínio XMPP tem de ser o MESMO em prosody, jicofo e jvb. Sem estas
+      # linhas o prosody fica no padrão da imagem (`meet.jitsi`) enquanto o resto
+      # da stack usa EPAPO_XMPP_DOMAIN: o BOSH aceita `meet.jitsi` e recusa o
+      # domínio real, então nenhuma sala abre — o app carrega e a chamada não
+      # conecta. O `sub` do JWT também é este domínio.
+      XMPP_DOMAIN: ${EPAPO_XMPP_DOMAIN:-meet.localhost}
+      XMPP_AUTH_DOMAIN: auth.${EPAPO_XMPP_DOMAIN:-meet.localhost}
+      XMPP_INTERNAL_MUC_DOMAIN: internal-muc.${EPAPO_XMPP_DOMAIN:-meet.localhost}
+      XMPP_MUC_DOMAIN: muc.${EPAPO_XMPP_DOMAIN:-meet.localhost}
       JICOFO_AUTH_PASSWORD: ${JICOFO_AUTH_PASSWORD:?set in .env}
       JVB_AUTH_PASSWORD: ${JVB_AUTH_PASSWORD:?set in .env}
       JIGASI_XMPP_PASSWORD: ${JIGASI_XMPP_PASSWORD:-unused}

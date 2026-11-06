@@ -161,7 +161,7 @@ jobs:
       - name: ✅ Conferir configuração de produção
         env:
           EPAPO_PUBLIC_HOST: ${{ vars.EPAPO_PUBLIC_HOST }}
-          ENOIS_BACKEND_URL: ${{ vars.ENOIS_BACKEND_URL_PROD }}
+          ENOIS_BACKEND_URL: ${{ vars.EPAPO_BACKEND_URL }}
           EPAPO_NODE3_PUBLIC_IP: ${{ vars.EPAPO_NODE3_PUBLIC_IP }}
         run: |
           set -euo pipefail
@@ -178,10 +178,20 @@ jobs:
 
           if ! getent hosts "${EPAPO_PUBLIC_HOST}" >/dev/null 2>&1; then
             echo "::error::${EPAPO_PUBLIC_HOST} não resolve no DNS. O deploy precisa de um nome \
-          que aponte para o enois-node3, senão não há como provar que subiu."
+          que aponte para o Traefik, senão não há como provar que subiu."
             exit 1
           fi
           echo "==> ${EPAPO_PUBLIC_HOST} resolve"
+
+          # O gateway só entrega token se conseguir perguntar ao Énóis quem entra. Um
+          # ENOIS_BACKEND_URL que não responde não impede a stack de subir — o gateway sobe e
+          # falha em toda entrada de sala. Provar aqui custa um GET e evita descobrir pela tela.
+          if ! curl -sf --max-time 10 "${ENOIS_BACKEND_URL%/}/health" >/dev/null; then
+            echo "::error::${ENOIS_BACKEND_URL%/}/health não respondeu. O auth-gateway depende desse \
+          backend para autorizar entrada; sem ele ninguém entra em sala."
+            exit 1
+          fi
+          echo "==> backend do Énóis responde em ${ENOIS_BACKEND_URL%/}/health"
 
       # Deploy sempre via Portainer STACK (nunca container avulso).
       #
@@ -199,7 +209,7 @@ jobs:
           EPAPO_PUBLIC_HOST: ${{ vars.EPAPO_PUBLIC_HOST }}
           EPAPO_XMPP_DOMAIN: ${{ vars.EPAPO_PUBLIC_HOST }}
           EPAPO_PUBLIC_IP: ${{ vars.EPAPO_NODE3_PUBLIC_IP }}
-          ENOIS_BACKEND_URL: ${{ vars.ENOIS_BACKEND_URL_PROD }}
+          ENOIS_BACKEND_URL: ${{ vars.EPAPO_BACKEND_URL }}
           ENOIS_AUTHORIZE_SECRET: ${{ secrets.ENOIS_AUTHORIZE_SECRET }}
           EPAPO_INTERNAL_TOKEN: ${{ secrets.EPAPO_INTERNAL_TOKEN }}
           JITSI_APP_SECRET: ${{ secrets.JITSI_APP_SECRET }}
@@ -254,6 +264,15 @@ jobs:
               restart: unless-stopped
               environment:
                 PUBLIC_URL: https://${EPAPO_PUBLIC_HOST}
+                # O domínio XMPP tem de ser o MESMO em prosody, jicofo e jvb. Sem estas
+                # linhas o prosody fica no padrão da imagem (`meet.jitsi`) enquanto o resto
+                # da stack usa EPAPO_XMPP_DOMAIN: o BOSH aceita `meet.jitsi` e recusa o
+                # domínio real, então nenhuma sala abre — o app carrega e a chamada não
+                # conecta. O `sub` do JWT também é este domínio.
+                XMPP_DOMAIN: ${EPAPO_XMPP_DOMAIN}
+                XMPP_AUTH_DOMAIN: auth.${EPAPO_XMPP_DOMAIN}
+                XMPP_INTERNAL_MUC_DOMAIN: internal-muc.${EPAPO_XMPP_DOMAIN}
+                XMPP_MUC_DOMAIN: muc.${EPAPO_XMPP_DOMAIN}
                 JICOFO_AUTH_PASSWORD: ${JICOFO_AUTH_PASSWORD}
                 JVB_AUTH_PASSWORD: ${JVB_AUTH_PASSWORD}
                 JWT_APP_ID: epapo
@@ -338,6 +357,11 @@ jobs:
       #   2. o CAMINHO PÚBLICO responde — o nome de EPAPO_PUBLIC_HOST, pelo Traefik.
       #      É a pergunta "dá para entrar?", que é a que interessa a quem usa, e por
       #      isso é ela que falha o job.
+      #   3. o XMPP aceita o domínio REAL — um handshake BOSH de verdade, com o
+      #      domínio que o app usa. `200` em `/healthz` só prova que o nginx serve
+      #      arquivo: com o prosody num domínio diferente do resto da stack, a página
+      #      abre, o `/healthz` responde e nenhuma sala conecta. Foi exatamente assim
+      #      que o Epapo subiu "verde" e sem chamada.
       #
       # Antes deste passo só existia a segunda, e as duas se confundiam no log: stack
       # inteira no ar com o Traefik sem rota para o nome dava a mesma mensagem de
@@ -394,9 +418,59 @@ jobs:
             sleep 5
           done
 
-          if [ "${stack_ok}" = "true" ] && [ "${public_ok}" = "true" ]; then
+          # Handshake BOSH com o domínio real. Resposta boa é qualquer coisa MENOS
+          # `type='terminate'`/`improper-addressing`: um `stream:features` volta com o
+          # prosody aceitando o domínio; a recusa diz explicitamente que o endereço não
+          # é dele. Vai ao nome público de propósito — prova a pilha inteira (Traefik,
+          # router do xmpp, porta 8121), que é o que o navegador vai usar.
+          echo "==> xmpp: BOSH para ${EPAPO_PUBLIC_HOST}"
+          xmpp_ok=false
+          xmpp_body=""
+          for i in $(seq 1 10); do
+            xmpp_body=$(curl -s --max-time 10 -X POST "https://${EPAPO_PUBLIC_HOST}/http-bind" \
+              -H "Content-Type: text/xml; charset=utf-8" \
+              --data "<body rid=\"1\" to=\"${EPAPO_PUBLIC_HOST}\" xml:lang=\"en\" xmlns=\"http://jabber.org/protocol/httpbind\" wait=\"60\" hold=\"1\" content=\"text/xml; charset=utf-8\" ver=\"1.6\" xmlns:xmpp=\"urn:xmpp:xbosh\" xmpp:version=\"1.0\"/>" || true)
+            case "${xmpp_body}" in
+              *"type='terminate'"*|*"type=\"terminate\""*)
+                echo " tentativa $i: prosody recusou o domínio ${EPAPO_PUBLIC_HOST}"
+                ;;
+              *stream:features*|*"<body"*)
+                echo " tentativa $i: prosody aceitou ${EPAPO_PUBLIC_HOST}"
+                xmpp_ok=true
+                break
+                ;;
+              *)
+                echo " tentativa $i: resposta inesperada do BOSH"
+                ;;
+            esac
+            sleep 5
+          done
+
+          # O gateway imprime no boot o backend com que vai falar. É a única prova de
+          # "conectado ao ambiente X" que não depende de rede: o runner não alcança a
+          # porta 8122 (o ufw a fecha para todo mundo menos o IP do backend), então uma
+          # sonda de rede dali mediria o firewall. O log diz o que foi configurado.
+          echo "==> gateway: backend configurado"
+          gateway_log=$(curl -s --max-time 20 "${AUTH[@]}" \
+            "${DOCKER}/containers/epapo-prod-stack-auth-gateway-1/logs?tail=40&stdout=1&stderr=1" \
+            | tr -cd '\11\12\15\40-\176' || true)
+          gateway_backend=$(printf '%s' "${gateway_log}" | grep -oE 'authorize=[^ )]*' | tail -1 | cut -d= -f2-)
+          if [ -n "${gateway_backend}" ]; then
+            echo " gateway fala com: ${gateway_backend}"
+          else
+            echo "::warning::não achei o backend no log do gateway (ele pode ter subido antes deste deploy)"
+          fi
+
+          if [ "${stack_ok}" = "true" ] && [ "${public_ok}" = "true" ] && [ "${xmpp_ok}" = "true" ]; then
             echo "OK"
             exit 0
+          fi
+
+          if [ "${xmpp_ok}" != "true" ] && [ "${public_ok}" = "true" ]; then
+            echo "::error::a página abre, mas o XMPP recusa ${EPAPO_PUBLIC_HOST}: com o prosody"
+            echo "num domínio diferente do resto da stack, ninguém entra em sala."
+            echo "Resposta do BOSH: ${xmpp_body}"
+            exit 1
           fi
 
           # Ate aqui este passo só dizia "não respondeu", o que não distingue host

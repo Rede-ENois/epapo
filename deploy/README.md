@@ -314,20 +314,80 @@ O host público **não** está no workflow: ele vem da variável de repositório
 `EPAPO_PUBLIC_HOST` (ex.: `meet.enois.ia.br`), usada tanto no `docker-compose`
 da stack quanto no health check do fim do deploy. Sem ela o job de deploy para
 com erro explícito, em vez de subir e depois procurar um host fixo que pode não
-existir mais. O registro DNS desse host precisa apontar para o `enois-node3`
-antes do primeiro deploy — o workflow não cria DNS.
+existir mais.
 
-O health check faz **duas** perguntas, e a diferença entre elas é o que diz de
+O Énóis de destino também é variável: `EPAPO_BACKEND_URL` (com o sufixo `/api`,
+ex.: `https://enois-api-qa.b7cloud.tech/api`). Ele vira `ENOIS_BACKEND_URL` no
+`auth-gateway`, que é quem pergunta ao backend se uma pessoa pode entrar numa
+sala. Trocar essa variável é o que aponta um Epapo para outro ambiente do
+Énóis — não há outra ligação. O deploy prova esse endereço antes de tocar na
+stack: `GET {EPAPO_BACKEND_URL}/health` precisa responder, senão o gateway
+subiria e recusaria toda entrada de sala até alguém olhar.
+
+### 7.4.1. Um Epapo, um ambiente do Énóis
+
+A stack tem **um** `auth-gateway`, e ele fala com **um** backend. Não existe
+"outro ambiente" embutido: quem entra numa sala é autorizado por aquele backend
+e só por ele. Como consequência prática:
+
+- apontado para a **QA**, o Epapo só aceita chamadas e mentorias que existem na
+  QA;
+- apontado para **produção**, só as de produção.
+
+Servir os dois ao mesmo tempo exigiria uma segunda stack (outro
+`EPAPO_PUBLIC_HOST`, outro gateway, outras portas). Não é o que está publicado
+hoje.
+
+A escolha do ambiente **casa com o par de segredos**, e não há como conferir
+isso pelo deploy: `EPAPO_INTERNAL_TOKEN` no Epapo tem de ser igual a
+`REDE_CALLS_EPAPO_INTERNAL_TOKEN` no backend daquele ambiente, e
+`ENOIS_AUTHORIZE_SECRET` igual a `REDE_CALLS_GATEWAY_AUTHORIZE_TOKEN`. Sinal de
+par trocado: o Énóis chama `/auth/token` e recebe `401` do gateway, ou o gateway
+pergunta ao Énóis e recebe `401` de volta.
+
+O gateway é alcançado pelo **endereço direto** (`http://<node3>:8122`), não pelo
+host público: o Traefik não tem rota para `/auth` e não deve ter (§7.3). Quem
+fecha essa porta é o `ufw` do `enois-node3`, liberado só para o IP do backend que
+vai usá-lo (§7.2). Apontar a stack para a QA sem abrir `8122` para o IP do
+backend da QA deixa o gateway inalcançável — e o deploy **não** detecta isso,
+porque ele roda em `docker-prod4` e o próprio PR do `ufw` o bloquearia.
+
+O health check faz **três** perguntas, e a diferença entre elas é o que diz de
 que lado procurar quando o deploy fica vermelho:
 
 | Pergunta | Como é medida | Falha significa |
 | --- | --- | --- |
 | A stack subiu? | `State.Running` de cada container, lido pelo Portainer | container caído, imagem ruim, segredo faltando |
-| Dá para entrar? | `GET https://$EPAPO_PUBLIC_HOST/healthz` | DNS, router do Traefik ou certificado |
+| A página abre? | `GET https://$EPAPO_PUBLIC_HOST/healthz` | DNS, router do Traefik ou certificado |
+| Dá para entrar numa sala? | handshake BOSH em `/http-bind` com o domínio real | prosody num domínio diferente do resto da stack, ou router `/http-bind` faltando |
+
+A terceira existe porque as duas primeiras passam com a chamada quebrada.
+`/healthz` é servido pelo nginx do `web` — ele prova que o arquivo saiu, não que
+alguém entra. Um prosody cujo domínio XMPP não bate com o `config.js` recusa o
+handshake com `improper-addressing` e **nenhuma sala conecta**, com o site
+inteiro "no ar". O handshake é a única sonda que pega isso.
 
 A primeira **não** é sonda de rede de propósito: o runner roda em
 `docker-prod4` e o `ufw` da `enois-node3` só libera `8120` para o IP do Traefik,
 então um `curl` direto dali mediria o firewall, não a stack.
+
+### 7.4.2. O domínio XMPP tem de ser o mesmo em três lugares
+
+`EPAPO_XMPP_DOMAIN` precisa chegar a **prosody**, **jicofo** e **jvb** com o
+mesmo valor, e o `config.js` do app usa esse mesmo domínio. Se o `prosody` ficar
+no padrão da imagem (`meet.jitsi`) enquanto o resto usa outro domínio, o BOSH
+aceita `meet.jitsi` e recusa o domínio real. O sintoma é silencioso: a página
+abre, a prévia de entrada carrega e a chamada não conecta.
+
+Para conferir à mão, trocando pelo domínio em uso:
+
+```bash
+curl -s -X POST https://meet.enois.ia.br/http-bind \
+  -H 'Content-Type: text/xml; charset=utf-8' \
+  --data '<body rid="1" to="meet.enois.ia.br" xmlns="http://jabber.org/protocol/httpbind" wait="60" hold="1" ver="1.6" xmlns:xmpp="urn:xmpp:xbosh" xmpp:version="1.0"/>'
+```
+
+Resposta boa contém `stream:features`. Recusa contém `type='terminate'`.
 
 ### 7.5. O que o deploy **não** faz
 
