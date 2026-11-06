@@ -12,13 +12,13 @@
  * needs the live stack and a browser (see deploy/README.md).
  */
 
-const test = require('node:test');
 const assert = require('node:assert/strict');
-const http = require('node:http');
 const crypto = require('node:crypto');
+const http = require('node:http');
+const test = require('node:test');
 
-const BRIDGE = 'ponte-' + crypto.randomBytes(8).toString('hex');
-const INTERNAL = 'interno-' + crypto.randomBytes(8).toString('hex');
+const BRIDGE = `ponte-${crypto.randomBytes(8).toString('hex')}`;
+const INTERNAL = `interno-${crypto.randomBytes(8).toString('hex')}`;
 const APP_SECRET = crypto.randomBytes(32).toString('hex');
 
 process.env.ENOIS_BACKEND_URL = 'http://127.0.0.1:0';
@@ -40,7 +40,11 @@ const gateway = require('./server.js');
 const enoisCalls = [];
 
 /** What the stub answers, by path suffix. Overridden per test. */
-let enoisResponse = { status: 200, body: { room: 'sala-autorizada', state: 'ACTIVE', displayName: 'Fulano', moderator: true } };
+let enoisResponse = { status: 200,
+    body: { room: 'sala-autorizada',
+        state: 'ACTIVE',
+        displayName: 'Fulano',
+        moderator: true } };
 
 const enoisServer = http.createServer((request, response) => {
     let body = '';
@@ -50,7 +54,10 @@ const enoisServer = http.createServer((request, response) => {
         body += chunk;
     });
     request.on('end', () => {
-        enoisCalls.push({ path: request.url, method: request.method, headers: request.headers, body });
+        enoisCalls.push({ path: request.url,
+            method: request.method,
+            headers: request.headers,
+            body });
         const { status, body: payload } = enoisResponse;
 
         response.writeHead(status, { 'Content-Type': 'application/json' });
@@ -66,6 +73,7 @@ let enoisUrl;
 test.before(async () => {
     await new Promise(resolve => enoisServer.listen(0, '127.0.0.1', resolve));
     enoisUrl = `http://127.0.0.1:${enoisServer.address().port}`;
+
     // The module read the env at require time; point it at the real port now.
     gateway.CONFIG.enoisBaseUrl = enoisUrl;
     await new Promise(resolve => gatewayServer.listen(0, '127.0.0.1', resolve));
@@ -77,24 +85,48 @@ test.after(async () => {
     await new Promise(resolve => enoisServer.close(resolve));
 });
 
+/**
+ * Clears the recorded calls and sets what the stub answers next.
+ *
+ * @param {object} [next] - Response the stub should give.
+ * @returns {void}
+ */
 function resetEnois(next) {
     enoisCalls.length = 0;
     enoisResponse = next || {
         status: 200,
-        body: { room: 'sala-autorizada', state: 'ACTIVE', displayName: 'Fulano', moderator: true }
+        body: { room: 'sala-autorizada',
+            state: 'ACTIVE',
+            displayName: 'Fulano',
+            moderator: true }
     };
 }
 
+/**
+ * Sends a POST to the gateway under test.
+ *
+ * @param {string} path - Path to call.
+ * @param {object} headers - Extra headers.
+ * @param {object} [body] - JSON body, omitted when undefined.
+ * @returns {Promise<Response>} The gateway's answer.
+ */
 function post(path, headers, body) {
     return fetch(`${gatewayUrl}${path}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...headers },
+        headers: { 'Content-Type': 'application/json',
+            ...headers },
         body: body === undefined ? undefined : JSON.stringify(body)
     });
 }
 
+/**
+ * Splits a JWT into its parts without verifying it.
+ *
+ * @param {string} jwt - Compact serialization.
+ * @returns {{ header: object, claims: object, signature: string }} The parts.
+ */
 function decode(jwt) {
-    const [header, payload] = jwt.split('.');
+    const [ header, payload ] = jwt.split('.');
 
     return {
         header: JSON.parse(Buffer.from(header, 'base64url').toString('utf8')),
@@ -103,10 +135,19 @@ function decode(jwt) {
     };
 }
 
+/**
+ * Recomputes the signature the gateway should have produced.
+ *
+ * @param {string} jwt - Compact serialization.
+ * @returns {string} The expected base64url signature.
+ */
 function expectedSignature(jwt) {
-    const input = jwt.split('.').slice(0, 2).join('.');
+    const input = jwt.split('.')
+        .slice(0, 2)
+        .join('.');
 
-    return crypto.createHmac('sha256', APP_SECRET).update(input).digest('base64url');
+    return crypto.createHmac('sha256', APP_SECRET).update(input)
+        .digest('base64url');
 }
 
 // ---------------------------------------------------------------------------
@@ -115,7 +156,8 @@ function expectedSignature(jwt) {
 
 test('sem o segredo de chamador não emite token e nem consulta o Énóis', async () => {
     resetEnois();
-    const response = await post('/auth/token', {}, { callId: 'call-1', userId: 'user-1' });
+    const response = await post('/auth/token', {}, { callId: 'call-1',
+        userId: 'user-1' });
 
     assert.equal(response.status, 401);
     assert.equal((await response.json()).error, 'unauthorized');
@@ -124,8 +166,9 @@ test('sem o segredo de chamador não emite token e nem consulta o Énóis', asyn
 
 test('segredo de chamador errado é recusado', async () => {
     resetEnois();
-    const response = await post('/auth/token', { 'X-Epapo-Internal': INTERNAL + 'x' },
-        { callId: 'call-1', userId: 'user-1' });
+    const response = await post('/auth/token', { 'X-Epapo-Internal': `${INTERNAL}x` },
+        { callId: 'call-1',
+            userId: 'user-1' });
 
     assert.equal(response.status, 401);
     assert.equal(enoisCalls.length, 0);
@@ -140,34 +183,42 @@ test('sala no corpo não é aceita: só callId e userId', async () => {
 });
 
 test('Énóis recusando a entrada não vira token', async () => {
-    resetEnois({ status: 403, body: { code: 'NOT_PARTICIPANT' } });
+    resetEnois({ status: 403,
+        body: { code: 'NOT_PARTICIPANT' } });
     const response = await post('/auth/token', { 'X-Epapo-Internal': INTERNAL },
-        { callId: 'call-1', userId: 'intruso' });
+        { callId: 'call-1',
+            userId: 'intruso' });
 
     assert.equal(response.status, 403);
     assert.equal((await response.json()).error, 'entry_denied');
 });
 
 test('Énóis fora do ar vira 502, não token', async () => {
-    resetEnois({ status: 500, body: { code: 'BOOM' } });
+    resetEnois({ status: 500,
+        body: { code: 'BOOM' } });
     const response = await post('/auth/token', { 'X-Epapo-Internal': INTERNAL },
-        { callId: 'call-1', userId: 'user-1' });
+        { callId: 'call-1',
+            userId: 'user-1' });
 
     assert.equal(response.status, 502);
     assert.equal((await response.json()).error, 'authorization_unavailable');
 });
 
 test('Énóis respondendo sem sala é falha, não sala em branco', async () => {
-    resetEnois({ status: 200, body: { callId: 'call-1', state: 'ACTIVE' } });
+    resetEnois({ status: 200,
+        body: { callId: 'call-1',
+            state: 'ACTIVE' } });
     const response = await post('/auth/token', { 'X-Epapo-Internal': INTERNAL },
-        { callId: 'call-1', userId: 'user-1' });
+        { callId: 'call-1',
+            userId: 'user-1' });
 
     assert.equal(response.status, 502);
 });
 
 test('a consulta ao Énóis leva o segredo da ponte e o caminho do usuário', async () => {
     resetEnois();
-    await post('/auth/token', { 'X-Epapo-Internal': INTERNAL }, { callId: 'call-abc', userId: 'user-xyz' });
+    await post('/auth/token', { 'X-Epapo-Internal': INTERNAL }, { callId: 'call-abc',
+        userId: 'user-xyz' });
 
     assert.equal(enoisCalls.length, 1);
     const call = enoisCalls[0];
@@ -184,10 +235,14 @@ test('a consulta ao Énóis leva o segredo da ponte e o caminho do usuário', as
 test('sessão de mentoria consulta a rota de mentoria do Énóis', async () => {
     resetEnois({
         status: 200,
-        body: { room: 'rede-mentoria-abc', state: 'SCHEDULED', displayName: 'Mentor', moderator: true }
+        body: { room: 'rede-mentoria-abc',
+            state: 'SCHEDULED',
+            displayName: 'Mentor',
+            moderator: true }
     });
     const response = await post('/auth/token', { 'X-Epapo-Internal': INTERNAL },
-        { sessionId: 'mentor_session_1', userId: 'user-1' });
+        { sessionId: 'mentor_session_1',
+            userId: 'user-1' });
     const body = await response.json();
     const { claims } = decode(body.jwt);
 
@@ -201,7 +256,9 @@ test('sessão de mentoria consulta a rota de mentoria do Énóis', async () => {
 test('callId e sessionId juntos são ambíguos e recusados', async () => {
     resetEnois();
     const response = await post('/auth/token', { 'X-Epapo-Internal': INTERNAL },
-        { callId: 'call-1', sessionId: 'sess-1', userId: 'user-1' });
+        { callId: 'call-1',
+            sessionId: 'sess-1',
+            userId: 'user-1' });
 
     assert.equal(response.status, 400);
     assert.equal(enoisCalls.length, 0);
@@ -222,7 +279,8 @@ test('nem callId nem sessionId é recusado', async () => {
 test('token assinado com os claims que o Prosody espera', async () => {
     resetEnois();
     const response = await post('/auth/token', { 'X-Epapo-Internal': INTERNAL },
-        { callId: 'call-1', userId: 'user-1' });
+        { callId: 'call-1',
+            userId: 'user-1' });
     const body = await response.json();
 
     assert.equal(response.status, 200);
@@ -234,12 +292,14 @@ test('token assinado com os claims que o Prosody espera', async () => {
     assert.equal(signature, expectedSignature(body.jwt));
     assert.equal(claims.aud, 'jitsi');
     assert.equal(claims.iss, 'epapo');
+
     // sub é o domínio XMPP, não a pessoa nem a sala.
     assert.equal(claims.sub, 'meet.example.test');
     assert.equal(claims.room, 'sala-autorizada');
     assert.equal(claims.context.user.id, 'user-1');
     assert.equal(claims.context.user.name, 'Fulano');
     assert.equal(claims.context.user.moderator, true);
+
     // features é irmão de user dentro de context.
     assert.equal(claims.context.features.recording, false);
     assert.equal(claims.context.features.livestreaming, false);
@@ -251,7 +311,10 @@ test('token assinado com os claims que o Prosody espera', async () => {
 test('nome e moderação vêm do Énóis, não de quem pediu', async () => {
     resetEnois({
         status: 200,
-        body: { room: 'sala-do-enois', state: 'ACTIVE', displayName: 'Nome Verdadeiro', moderator: false }
+        body: { room: 'sala-do-enois',
+            state: 'ACTIVE',
+            displayName: 'Nome Verdadeiro',
+            moderator: false }
     });
     const response = await post('/auth/token', { 'X-Epapo-Internal': INTERNAL }, {
         callId: 'call-1',
@@ -268,9 +331,12 @@ test('nome e moderação vêm do Énóis, não de quem pediu', async () => {
 });
 
 test('nome ausente no Énóis não deixa o participante sem nome', async () => {
-    resetEnois({ status: 200, body: { room: 'sala', state: 'ACTIVE' } });
+    resetEnois({ status: 200,
+        body: { room: 'sala',
+            state: 'ACTIVE' } });
     const response = await post('/auth/token', { 'X-Epapo-Internal': INTERNAL },
-        { callId: 'call-1', userId: 'user-1' });
+        { callId: 'call-1',
+            userId: 'user-1' });
     const { claims } = decode((await response.json()).jwt);
 
     assert.equal(claims.context.user.name, 'Participante');

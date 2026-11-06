@@ -34,17 +34,31 @@
  *     authorize entries, and the one that authorizes entries cannot mint tokens.
  */
 
+const crypto = require('crypto');
 const http = require('http');
 const https = require('https');
 const { URL } = require('url');
-const crypto = require('crypto');
 
+/**
+ * Reads an environment variable, treating an empty string as absent.
+ *
+ * @param {string} name - Variable name.
+ * @param {string} [fallback] - Value used when the variable is unset or empty.
+ * @returns {string|undefined} The configured value or the fallback.
+ */
 function env(name, fallback) {
     const value = process.env[name];
 
     return value === undefined || value === '' ? fallback : value;
 }
 
+/**
+ * Reads an environment variable that the gateway cannot run without.
+ *
+ * @param {string} name - Variable name.
+ * @returns {string} The configured value.
+ * @throws {Error} When the variable is unset or empty.
+ */
 function required(name) {
     const value = env(name);
 
@@ -95,6 +109,10 @@ const CONFIG = {
 // Énóis authorization (the only source of truth for who enters what)
 // ---------------------------------------------------------------------------
 
+/**
+ * Énóis could not answer the authorization question. Distinct from a denial:
+ * the caller may retry, and no token is minted either way.
+ */
 class AuthorizationUnavailable extends Error {}
 
 /**
@@ -182,6 +200,12 @@ function authorizeEntry(kind, id, userId) {
 // JWT minting (HS256, same contract as Prosody mod_auth_token)
 // ---------------------------------------------------------------------------
 
+/**
+ * Encodes a value as unpadded base64url, the encoding JWT uses.
+ *
+ * @param {string|Buffer} input - Value to encode.
+ * @returns {string} The base64url representation.
+ */
 function base64url(input) {
     return Buffer.from(input)
         .toString('base64')
@@ -190,8 +214,18 @@ function base64url(input) {
         .replace(/\//g, '_');
 }
 
+/**
+ * Signs a JWT with HS256, the algorithm Prosody's mod_auth_token expects.
+ *
+ * @param {object} payload - Claims to sign.
+ * @param {string} secret - Shared signing secret.
+ * @returns {string} The compact serialization.
+ */
 function signJwt(payload, secret) {
-    const header = { alg: 'HS256', typ: 'JWT' };
+    const header = {
+        alg: 'HS256',
+        typ: 'JWT'
+    };
     const encodedHeader = base64url(JSON.stringify(header));
     const encodedPayload = base64url(JSON.stringify(payload));
     const signingInput = `${encodedHeader}.${encodedPayload}`;
@@ -242,6 +276,14 @@ function buildClaims(entry, userId, nowSeconds = Math.floor(Date.now() / 1000)) 
     };
 }
 
+/**
+ * Builds the claims for one authorized entry and signs them.
+ *
+ * @param {object} entry - The authorization answer from Énóis.
+ * @param {string} userId - Person the token is for.
+ * @param {number} [nowSeconds] - Current time, for tests.
+ * @returns {{ jwt: string, room: string, expiresAt: string }} The token and its room.
+ */
 function mintJwt(entry, userId, nowSeconds) {
     const claims = buildClaims(entry, userId, nowSeconds);
 
@@ -256,6 +298,13 @@ function mintJwt(entry, userId, nowSeconds) {
 // HTTP helpers
 // ---------------------------------------------------------------------------
 
+/**
+ * Compares two secrets without leaking their contents through timing.
+ *
+ * @param {string} presented - Secret the caller sent.
+ * @param {string} expected - Secret we hold.
+ * @returns {boolean} Whether they are equal.
+ */
 function constantTimeEquals(presented, expected) {
     if (typeof presented !== 'string' || !presented) {
         return false;
@@ -270,6 +319,14 @@ function constantTimeEquals(presented, expected) {
     return crypto.timingSafeEqual(a, b);
 }
 
+/**
+ * Writes a JSON response that no cache may keep.
+ *
+ * @param {import('http').ServerResponse} response - Response to write to.
+ * @param {number} status - HTTP status code.
+ * @param {object} payload - Body to serialize.
+ * @returns {void}
+ */
 function sendJson(response, status, payload) {
     const body = JSON.stringify(payload);
 
@@ -281,6 +338,13 @@ function sendJson(response, status, payload) {
     response.end(body);
 }
 
+/**
+ * Reads a request body, refusing anything above the limit.
+ *
+ * @param {import('http').IncomingMessage} request - Request to read.
+ * @param {number} [limit] - Maximum accepted length in characters.
+ * @returns {Promise<string>} The body.
+ */
 function readBody(request, limit = 4096) {
     return new Promise((resolve, reject) => {
         let body = '';
@@ -298,6 +362,12 @@ function readBody(request, limit = 4096) {
     });
 }
 
+/**
+ * Accepts a non-empty trimmed string and rejects everything else.
+ *
+ * @param {unknown} value - Value from the request body.
+ * @returns {string|null} The trimmed string, or null.
+ */
 function pickString(value) {
     return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
@@ -306,6 +376,13 @@ function pickString(value) {
 // Routes
 // ---------------------------------------------------------------------------
 
+/**
+ * Answers `POST /auth/token`: authenticate the caller, ask Énóis, mint a token.
+ *
+ * @param {import('http').IncomingMessage} request - Incoming request.
+ * @param {import('http').ServerResponse} response - Response to write to.
+ * @returns {Promise<void>} Resolves once the response is written.
+ */
 async function handleTokenRequest(request, response) {
     if (!constantTimeEquals(request.headers['x-epapo-internal'], CONFIG.internalToken)) {
         // No caller secret: nothing to talk about. Do not reveal whether it was
@@ -371,9 +448,20 @@ async function handleTokenRequest(request, response) {
 
     const { jwt, room, expiresAt } = mintJwt(entry, userId);
 
-    sendJson(response, 200, { jwt, room, expiresAt });
+    sendJson(response, 200, {
+        jwt,
+        room,
+        expiresAt
+    });
 }
 
+/**
+ * Routes one request. Everything that is not a known route answers 404.
+ *
+ * @param {import('http').IncomingMessage} request - Incoming request.
+ * @param {import('http').ServerResponse} response - Response to write to.
+ * @returns {void}
+ */
 function handler(request, response) {
     const url = new URL(request.url, 'http://localhost');
 
@@ -401,6 +489,11 @@ function handler(request, response) {
     sendJson(response, 404, { error: 'not_found' });
 }
 
+/**
+ * Creates the gateway HTTP server without starting it.
+ *
+ * @returns {import('http').Server} The server.
+ */
 function createServer() {
     return http.createServer(handler);
 }

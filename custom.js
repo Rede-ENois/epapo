@@ -28,7 +28,7 @@
         return typeof origin === 'string' && origin && origin !== 'null' ? origin : null;
     };
 
-    const canvasOf = (size) => {
+    const canvasOf = size => {
         const canvas = document.createElement('canvas');
 
         canvas.width = size.width;
@@ -76,7 +76,10 @@
         for (const video of tiles.slice(0, 4)) {
             const ratio = video.videoHeight / video.videoWidth;
             const cellHeight = Math.max(1, Math.round(cellWidth * ratio));
-            const cell = canvasOf({ width: cellWidth, height: cellHeight });
+            const cell = canvasOf({
+                width: cellWidth,
+                height: cellHeight
+            });
 
             if (drawVideo(cell, video)) {
                 cells.push(cell);
@@ -90,7 +93,10 @@
 
         const columns = Math.min(2, cells.length);
         const rows = Math.ceil(cells.length / columns);
-        const sheet = canvasOf({ width: columns * cellWidth, height: rows * height });
+        const sheet = canvasOf({
+            width: columns * cellWidth,
+            height: rows * height
+        });
         const context = sheet.getContext('2d');
 
         cells.forEach((cell, index) => {
@@ -107,10 +113,14 @@
             return;
         }
 
-        window.parent.postMessage({ type, requestId, ...payload }, origin);
+        window.parent.postMessage({
+            type,
+            requestId,
+            ...payload
+        }, origin);
     };
 
-    window.addEventListener('message', (event) => {
+    window.addEventListener('message', event => {
         const origin = allowedOrigin();
         const data = event.data || {};
 
@@ -145,4 +155,4 @@
             window.setTimeout(settle, 0);
         }
     }, false);
-}());
+})();
