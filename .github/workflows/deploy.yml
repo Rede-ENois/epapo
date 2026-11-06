@@ -446,6 +446,21 @@ jobs:
             sleep 5
           done
 
+          # O gateway imprime no boot o backend com que vai falar. É a única prova de
+          # "conectado ao ambiente X" que não depende de rede: o runner não alcança a
+          # porta 8122 (o ufw a fecha para todo mundo menos o IP do backend), então uma
+          # sonda de rede dali mediria o firewall. O log diz o que foi configurado.
+          echo "==> gateway: backend configurado"
+          gateway_log=$(curl -s --max-time 20 "${AUTH[@]}" \
+            "${DOCKER}/containers/epapo-prod-stack-auth-gateway-1/logs?tail=40&stdout=1&stderr=1" \
+            | tr -cd '\11\12\15\40-\176' || true)
+          gateway_backend=$(printf '%s' "${gateway_log}" | grep -oE 'authorize=[^ )]*' | tail -1 | cut -d= -f2-)
+          if [ -n "${gateway_backend}" ]; then
+            echo " gateway fala com: ${gateway_backend}"
+          else
+            echo "::warning::não achei o backend no log do gateway (ele pode ter subido antes deste deploy)"
+          fi
+
           if [ "${stack_ok}" = "true" ] && [ "${public_ok}" = "true" ] && [ "${xmpp_ok}" = "true" ]; then
             echo "OK"
             exit 0
