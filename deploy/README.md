@@ -317,6 +317,36 @@ com erro explícito, em vez de subir e depois procurar um host fixo que pode nã
 existir mais. O registro DNS desse host precisa apontar para o `enois-node3`
 antes do primeiro deploy — o workflow não cria DNS.
 
+O health check faz **duas** perguntas, e a diferença entre elas é o que diz de
+que lado procurar quando o deploy fica vermelho:
+
+| Pergunta | Como é medida | Falha significa |
+| --- | --- | --- |
+| A stack subiu? | `State.Running` de cada container, lido pelo Portainer | container caído, imagem ruim, segredo faltando |
+| Dá para entrar? | `GET https://$EPAPO_PUBLIC_HOST/healthz` | DNS, router do Traefik ou certificado |
+
+A primeira **não** é sonda de rede de propósito: o runner roda em
+`docker-prod4` e o `ufw` da `enois-node3` só libera `8120` para o IP do Traefik,
+então um `curl` direto dali mediria o firewall, não a stack.
+
+### 7.5. O que o deploy **não** faz
+
+Três coisas ficam fora do repositório e do workflow, e nenhuma delas é criada
+por um deploy:
+
+1. **O registro DNS.** `meet.enois.ia.br` precisa apontar para o Traefik
+   (`docker-prod3`), **não** para o `enois-node3`. Apontando direto para o
+   node3, o navegador bate numa porta que o `ufw` fecha para a internet e a
+   conexão fica pendurada até o timeout — sem erro, sem página, sem nada.
+2. **O router no Traefik.** O bloco `epapo-web` / `epapo-xmpp` do §7.3 vive no
+   `dynamic.yml` do Traefik em `docker-prod3`, que não é este repositório. Sem
+   ele o Traefik responde `404` para o nome, mesmo com a stack inteira no ar.
+3. **O certificado.** Vem do `certResolver` do Traefik; não há TLS no node3.
+
+O health check do deploy falha enquanto qualquer um dos três faltar, e a
+mensagem diz qual dos dois lados está quebrado. Isso é intencional: um deploy
+verde com o host público inacessível seria pior que um vermelho.
+
 ---
 
 ## 8. Como o Énóis embute o Epapo (API)
