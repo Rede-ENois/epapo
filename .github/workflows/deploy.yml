@@ -1,0 +1,306 @@
+name: Build, Push and Deploy
+
+# SECURITY — read before editing this file:
+# This repo is public (fork of jitsi/jitsi-meet). The self-hosted runner (labels:
+# self-hosted, enois, docker-prod4) has NO docker.sock mount and only talks to
+# Portainer's HTTP API with scoped credentials. It must NEVER be targeted by a job
+# that runs on `pull_request` — a fork PR would then execute arbitrary workflow
+# code with access to our infra ("pwn request"). The deploy job below is gated to
+# `push`/`workflow_dispatch` on `master` only. PR validation always runs on
+# GitHub-hosted `ubuntu-latest` and never touches secrets.
+#
+# No QA for this project: single production environment (enois-node3), deployed
+# straight from `master`. See deploy/README.md §7 for the full topology.
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+env:
+  HARBOR_REGISTRY: harbor.b7cloud.top
+  HARBOR_PROJECT: enois
+  WEB_IMAGE_NAME: epapo-web
+  AUTH_IMAGE_NAME: epapo-auth
+  PORTAINER_ENDPOINT_ID: 12
+
+permissions:
+  contents: read
+
+jobs:
+  # ===========================================================================
+  # Validação de build em PR (sempre hosted, nunca self-hosted, sem credenciais)
+  # ===========================================================================
+  validate-pr-build:
+    name: 🧪 Validar build (PR)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v7
+
+      - name: ⚙️ Configurar Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: 🧪 Build web (sem push)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./deploy/Dockerfile.web
+          push: false
+          tags: epapo/web:pr-check
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: 🧪 Build auth-gateway (sem push)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./deploy/Dockerfile.auth
+          push: false
+          tags: epapo/auth:pr-check
+          cache-from: type=gha,scope=auth
+          cache-to: type=gha,mode=max,scope=auth
+
+  # ===========================================================================
+  # Build + Push para Harbor (push/workflow_dispatch em master, hosted runner)
+  # ===========================================================================
+  build-and-push:
+    name: 🐳 Build & Push → Harbor
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.vars.outputs.image_tag }}
+      branch: ${{ steps.vars.outputs.branch }}
+
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v7
+
+      - name: 🏷️ Definir tags
+        id: vars
+        run: |
+          BRANCH="${{ github.ref_name }}"
+          SHA_SHORT=$(echo "${{ github.sha }}" | cut -c1-7)
+          echo "branch=${BRANCH}" >> "$GITHUB_OUTPUT"
+          echo "image_tag=${BRANCH}-${SHA_SHORT}" >> "$GITHUB_OUTPUT"
+
+      - name: ⚙️ Configurar Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: 🔑 Login no Harbor
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.HARBOR_REGISTRY }}
+          username: ${{ secrets.HARBOR_USER }}
+          password: ${{ secrets.HARBOR_PASSWORD }}
+
+      # push:true direto no buildx (buildkit) dá 400 no token service do Harbor com
+      # multi-tag num push só (bug conhecido buildkit x Harbor 2.11 — não é bug nosso).
+      # Fix: build local (load) + docker push classico por tag, igual aos outros repos.
+      - name: 🚀 Build web (local, sem push)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./deploy/Dockerfile.web
+          push: false
+          load: true
+          tags: |
+            ${{ env.HARBOR_REGISTRY }}/${{ env.HARBOR_PROJECT }}/${{ env.WEB_IMAGE_NAME }}:${{ steps.vars.outputs.image_tag }}
+            ${{ env.HARBOR_REGISTRY }}/${{ env.HARBOR_PROJECT }}/${{ env.WEB_IMAGE_NAME }}:${{ steps.vars.outputs.branch }}
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+
+      - name: 🚀 Build auth-gateway (local, sem push)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./deploy/Dockerfile.auth
+          push: false
+          load: true
+          tags: |
+            ${{ env.HARBOR_REGISTRY }}/${{ env.HARBOR_PROJECT }}/${{ env.AUTH_IMAGE_NAME }}:${{ steps.vars.outputs.image_tag }}
+            ${{ env.HARBOR_REGISTRY }}/${{ env.HARBOR_PROJECT }}/${{ env.AUTH_IMAGE_NAME }}:${{ steps.vars.outputs.branch }}
+          cache-from: type=gha,scope=auth
+          cache-to: type=gha,mode=max,scope=auth
+
+      - name: 📤 Push para Harbor (docker push classico, tag por tag)
+        run: |
+          set -euo pipefail
+          WEB_IMG="${{ env.HARBOR_REGISTRY }}/${{ env.HARBOR_PROJECT }}/${{ env.WEB_IMAGE_NAME }}"
+          AUTH_IMG="${{ env.HARBOR_REGISTRY }}/${{ env.HARBOR_PROJECT }}/${{ env.AUTH_IMAGE_NAME }}"
+          docker push "${WEB_IMG}:${{ steps.vars.outputs.image_tag }}"
+          docker push "${WEB_IMG}:${{ steps.vars.outputs.branch }}"
+          docker push "${AUTH_IMG}:${{ steps.vars.outputs.image_tag }}"
+          docker push "${AUTH_IMG}:${{ steps.vars.outputs.branch }}"
+
+  # ===========================================================================
+  # Deploy PROD — SOMENTE branch master, SOMENTE push/workflow_dispatch, self-hosted
+  # Sem QA: único ambiente, deploy direto no enois-node3.
+  # ===========================================================================
+  deploy-prod:
+    name: 🚢 Deploy → PROD (enois-node3)
+    needs: build-and-push
+    if: >
+      needs.build-and-push.outputs.branch == 'master' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: [self-hosted, enois, docker-prod4]
+    steps:
+      # Deploy sempre via Portainer STACK (nunca container avulso).
+      #
+      # BOOTSTRAP PENDENTE: a stack "epapo-prod" ainda não existe no endpoint 12
+      # (enois-node3). O primeiro deploy precisa ser criado manualmente uma vez
+      # via POST /stacks/create/standalone/string (com as imagens já publicadas
+      # no Harbor pelo job acima), e o PROD_STACK_ID abaixo precisa ser atualizado
+      # com o id retornado. Até isso ser feito, este job falha no PUT — esperado.
+      - name: 🚢 Atualizar stack via Portainer API (endpoint enois-node3)
+        env:
+          PORTAINER_BASE_URL: ${{ secrets.PORTAINER_BASE_URL }}
+          PORTAINER_API_KEY: ${{ secrets.PORTAINER_API_KEY }}
+          PORTAINER_ENDPOINT_ID_PROD: 12
+          PROD_STACK_ID: 0 # TODO: preencher após o bootstrap manual da stack
+          WEB_IMAGE_REF: ${{ env.HARBOR_REGISTRY }}/${{ env.HARBOR_PROJECT }}/${{ env.WEB_IMAGE_NAME }}:${{ needs.build-and-push.outputs.image_tag }}
+          AUTH_IMAGE_REF: ${{ env.HARBOR_REGISTRY }}/${{ env.HARBOR_PROJECT }}/${{ env.AUTH_IMAGE_NAME }}:${{ needs.build-and-push.outputs.image_tag }}
+          EPAPO_PUBLIC_HOST: meet.enois.ia.br
+          EPAPO_XMPP_DOMAIN: meet.enois.ia.br
+          EPAPO_PUBLIC_IP: ${{ vars.EPAPO_NODE3_PUBLIC_IP }}
+          ENOIS_BACKEND_URL: ${{ vars.ENOIS_BACKEND_URL_PROD }}
+          ENOIS_AUTHORIZE_SECRET: ${{ secrets.ENOIS_AUTHORIZE_SECRET }}
+          EPAPO_INTERNAL_TOKEN: ${{ secrets.EPAPO_INTERNAL_TOKEN }}
+          JITSI_APP_SECRET: ${{ secrets.JITSI_APP_SECRET }}
+          JICOFO_AUTH_PASSWORD: ${{ secrets.JICOFO_AUTH_PASSWORD }}
+          JVB_AUTH_PASSWORD: ${{ secrets.JVB_AUTH_PASSWORD }}
+          JICOFO_COMPONENT_SECRET: ${{ secrets.JICOFO_COMPONENT_SECRET }}
+          HARBOR_USER_B: ${{ secrets.HARBOR_USER }}
+          HARBOR_PASSWORD_B: ${{ secrets.HARBOR_PASSWORD }}
+        run: |
+          set -euo pipefail
+          AUTH=(-H "X-API-Key: ${PORTAINER_API_KEY}" -H "Referer: ${PORTAINER_BASE_URL}")
+
+          echo "==> Gerar docker-compose da stack com as imagens/secrets atuais"
+          cat > /tmp/epapo-prod-stack.yml <<EOF
+          version: "3.8"
+          services:
+            web:
+              image: ${WEB_IMAGE_REF}
+              restart: unless-stopped
+              environment:
+                EPAPO_PUBLIC_HOST: ${EPAPO_PUBLIC_HOST}
+                EPAPO_XMPP_DOMAIN: ${EPAPO_XMPP_DOMAIN}
+                EPAPO_APP_NAME: Epapo
+                ENOIS_ENABLED: "true"
+                EPAPO_CAPTURE_ORIGIN: https://enois.ia.br
+              networks:
+                - epapo
+              ports:
+                - "8120:80"
+
+            auth-gateway:
+              image: ${AUTH_IMAGE_REF}
+              restart: unless-stopped
+              environment:
+                ENOIS_BACKEND_URL: ${ENOIS_BACKEND_URL}
+                ENOIS_AUTHORIZE_SECRET: ${ENOIS_AUTHORIZE_SECRET}
+                EPAPO_INTERNAL_TOKEN: ${EPAPO_INTERNAL_TOKEN}
+                EPAPO_XMPP_DOMAIN: ${EPAPO_XMPP_DOMAIN}
+                JITSI_APP_ID: epapo
+                JITSI_APP_SECRET: ${JITSI_APP_SECRET}
+                JITSI_JWT_ISSUER: epapo
+                JITSI_JWT_AUDIENCE: jitsi
+              networks:
+                - epapo
+              ports:
+                - "8122:8090"
+
+            prosody:
+              image: jitsi/prosody:stable
+              restart: unless-stopped
+              environment:
+                PUBLIC_URL: https://${EPAPO_PUBLIC_HOST}
+                JICOFO_AUTH_PASSWORD: ${JICOFO_AUTH_PASSWORD}
+                JVB_AUTH_PASSWORD: ${JVB_AUTH_PASSWORD}
+                JWT_APP_ID: epapo
+                JWT_APP_SECRET: ${JITSI_APP_SECRET}
+                JWT_ACCEPTED_ISSUERS: epapo
+                JWT_ACCEPTED_AUDIENCES: jitsi
+                AUTH_TYPE: jwt
+                ENABLE_AUTH: "1"
+                ENABLE_GUESTS: "0"
+                ENABLE_RECORDING: "0"
+                JWT_ALLOW_EMPTY: "0"
+              networks:
+                - epapo
+              ports:
+                - "8121:5280"
+
+            jicofo:
+              image: jitsi/jicofo:stable
+              restart: unless-stopped
+              environment:
+                XMPP_DOMAIN: ${EPAPO_XMPP_DOMAIN}
+                XMPP_AUTH_DOMAIN: auth.${EPAPO_XMPP_DOMAIN}
+                XMPP_INTERNAL_MUC_DOMAIN: internal-muc.${EPAPO_XMPP_DOMAIN}
+                XMPP_MUC_DOMAIN: muc.${EPAPO_XMPP_DOMAIN}
+                JICOFO_AUTH_USER: focus
+                JICOFO_AUTH_PASSWORD: ${JICOFO_AUTH_PASSWORD}
+                JICOFO_COMPONENT_SECRET: ${JICOFO_COMPONENT_SECRET}
+                JVB_BREWERY_MUC: jvbbrewery
+                XMPP_SERVER: prosody
+              networks:
+                - epapo
+
+            jvb:
+              image: jitsi/jvb:stable
+              restart: unless-stopped
+              environment:
+                XMPP_DOMAIN: ${EPAPO_XMPP_DOMAIN}
+                XMPP_AUTH_DOMAIN: auth.${EPAPO_XMPP_DOMAIN}
+                XMPP_INTERNAL_MUC_DOMAIN: internal-muc.${EPAPO_XMPP_DOMAIN}
+                XMPP_SERVER: prosody
+                JVB_AUTH_USER: jvb
+                JVB_AUTH_PASSWORD: ${JVB_AUTH_PASSWORD}
+                JVB_BREWERY_MUC: jvbbrewery
+                JVB_PORT: "10000"
+                JVB_TCP_HARVESTER_DISABLED: "true"
+                DOCKER_HOST_ADDRESS: ${EPAPO_PUBLIC_IP}
+              networks:
+                - epapo
+              ports:
+                - "10000:10000/udp"
+
+          networks:
+            epapo:
+              driver: bridge
+          EOF
+
+          echo "==> Montar payload JSON (python escapa o YAML certo pro body)"
+          python3 -c "
+          import json
+          with open('/tmp/epapo-prod-stack.yml') as f:
+              content = f.read()
+          payload = {'stackFileContent': content, 'env': [], 'prune': True, 'pullImage': True}
+          with open('/tmp/epapo-stack-update-payload.json', 'w') as f:
+              json.dump(payload, f)
+          "
+
+          echo "==> PUT /stacks/${PROD_STACK_ID} (endpointId=${PORTAINER_ENDPOINT_ID_PROD})"
+          curl -sf -X PUT "${AUTH[@]}" -H "Content-Type: application/json" \
+            "${PORTAINER_BASE_URL}/api/stacks/${PROD_STACK_ID}?endpointId=${PORTAINER_ENDPOINT_ID_PROD}" \
+            -d @/tmp/epapo-stack-update-payload.json
+
+      - name: 🩺 Health check
+        run: |
+          for i in $(seq 1 15); do
+            if curl -sf --max-time 10 https://meet.enois.ia.br/healthz; then
+              echo "OK na tentativa $i"
+              exit 0
+            fi
+            echo "tentativa $i falhou, aguardando..."
+            sleep 5
+          done
+          echo "health check nao respondeu apos 75s"
+          exit 1

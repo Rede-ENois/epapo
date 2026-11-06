@@ -1,13 +1,14 @@
 # Epapo — self-hosted video conferencing for the Énóis network.
 #
-# Two topologies are supported:
-#
-#   A) "Minimal" (default here): Epapo web + auth-gateway + Jitsi (prosody, jicofo,
-#      jvb) via the official Jitsi images, all on one VPS, bound to the private
-#      subnet. Start with:  docker compose up -d
-#
-#   B) "Split": Epapo and Jitsi already exist as separate VPSes on the same private
-#      subnet; you only run the auth-gateway. See deploy/README.md.
+# Topology actually running in production (enois-node3, see deploy/README.md
+# "Topology C — Traefik front door"): there is no `edge` nginx and no
+# `enois-private` shared network here. TLS termination and public routing are
+# done by Traefik on docker-prod3 (file-provider, backends by raw IP:port,
+# since enois-node3 and docker-prod3 are separate hosts). `web` and `prosody`
+# publish host ports that only Traefik's IP may reach (UFW-restricted);
+# `auth-gateway` publishes a host port that only the Énóis backend host may
+# reach. The browser talks to Traefik over the public internet for media
+# (JVB, UDP 10000 published on the public IP) and XMPP signaling.
 #
 # Everything is configured through the .env file (copy deploy/.env.example).
 
@@ -24,13 +25,12 @@ services:
       ENOIS_ENABLED: ${ENOIS_ENABLED:-true}
       # Origin allowed to ask for the screenshot of a reported call. Empty = no capture.
       EPAPO_CAPTURE_ORIGIN: ${EPAPO_CAPTURE_ORIGIN:-}
-      EPAPO_AUTH_GATEWAY_URL: http://auth-gateway:8090
-    depends_on:
-      - auth-gateway
     networks:
       - epapo
-    # Not published to the host: only the edge reaches it, and the edge is bound to
-    # the private IP. Do not add `ports:` here.
+    # Published on the host so Traefik (on another host) can reach it. UFW on
+    # this VPS restricts the port to Traefik's IP only — see deploy/README.md.
+    ports:
+      - "${EPAPO_WEB_PORT:-8120}:80"
 
   auth-gateway:
     build:
@@ -50,28 +50,11 @@ services:
       ENOIS_TIMEOUT_MS: ${ENOIS_TIMEOUT_MS:-5000}
     networks:
       - epapo
-      - enois-private
-      # Not on the edge: see nginx/edge.conf. The Énóis backend reaches it through
-      # enois-private as http://auth-gateway:8090 (service name on that network).
-
-  # --- Edge: TLS, network gate, reverse proxy. Bound to the private IP only. ----
-  edge:
-    image: nginx:1.27-alpine
-    restart: unless-stopped
-    depends_on:
-      - web
-      - auth-gateway
-      - prosody
-    volumes:
-      - ./nginx/edge.conf:/etc/nginx/conf.d/default.conf:ro
-      - ./certs:/etc/letsencrypt:ro
-      - certbot-webroot:/var/www/certbot
+    # Cross-host: the Énóis backend (enois-node2) calls http://enois-node3:8122
+    # (or the published port below) directly. UFW restricts this port to the
+    # Énóis backend's IP only — no shared docker network across hosts anymore.
     ports:
-      # Listen ONLY on the private interface. Change to the VPS private IP.
-      - "${EPAPO_PRIVATE_IP:?set EPAPO_PRIVATE_IP in .env}:443:443"
-      - "${EPAPO_PRIVATE_IP}:80:80"
-    networks:
-      - epapo
+      - "${EPAPO_AUTH_PORT:-8122}:8090"
 
   # --- Jitsi stack (minimal topology). Remove these if using external Jitsi. ----
   prosody:
@@ -99,6 +82,10 @@ services:
       JWT_ALLOW_EMPTY: "0"
     networks:
       - epapo
+    # Published so Traefik (on docker-prod3) can reach BOSH (/http-bind) and the
+    # XMPP websocket (/xmpp-websocket). UFW restricts this port to Traefik's IP.
+    ports:
+      - "${EPAPO_XMPP_PORT:-8121}:5280"
 
   jicofo:
     image: jitsi/jicofo:stable
@@ -131,23 +118,16 @@ services:
       JVB_BREWERY_MUC: jvbbrewery
       JVB_PORT: ${JVB_PORT:-10000}
       JVB_TCP_HARVESTER_DISABLED: ${JVB_TCP_HARVESTER_DISABLED:-true}
-      DOCKER_HOST_ADDRESS: ${EPAPO_PRIVATE_IP}
+      DOCKER_HOST_ADDRESS: ${EPAPO_PUBLIC_IP:?set EPAPO_PUBLIC_IP in .env}
     depends_on:
       - prosody
     networks:
       - epapo
-    # Media port. In a private-only deployment this stays on the private subnet.
+    # Media (SRTP) relay: must be reachable from every participant's browser on
+    # the public internet, published on the VPS public IP, open to all sources.
     ports:
-      - "${EPAPO_PRIVATE_IP}:${JVB_PORT:-10000}:10000/udp"
+      - "${JVB_PORT:-10000}:10000/udp"
 
 networks:
   epapo:
     driver: bridge
-  # Pre-existing network shared with the Énóis backend, so auth-gateway can reach
-  # it without crossing the public internet. Create it once (see README):
-  #   docker network create enois-private
-  enois-private:
-    external: true
-
-volumes:
-  certbot-webroot:
