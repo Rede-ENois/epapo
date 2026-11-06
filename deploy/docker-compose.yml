@@ -26,7 +26,12 @@ services:
       # Origin allowed to ask for the screenshot of a reported call. Empty = no capture.
       EPAPO_CAPTURE_ORIGIN: ${EPAPO_CAPTURE_ORIGIN:-}
     networks:
-      - epapo
+      epapo:
+        # Pinned: the UFW DOCKER-USER rules on the host match this exact IP
+        # (post-DNAT traffic lands here, not on the published host port — see
+        # deploy/README.md §7.5). A Docker-assigned IP would silently drift on
+        # a full stack recreation and break that filtering without warning.
+        ipv4_address: 172.30.0.10
     # Published on the host so Traefik (on another host) can reach it. UFW on
     # this VPS restricts the port to Traefik's IP only — see deploy/README.md.
     ports:
@@ -49,7 +54,9 @@ services:
       JITSI_JWT_TTL_SECONDS: ${JITSI_JWT_TTL_SECONDS:-3600}
       ENOIS_TIMEOUT_MS: ${ENOIS_TIMEOUT_MS:-5000}
     networks:
-      - epapo
+      epapo:
+        # Pinned — see the comment on `web`'s ipv4_address above.
+        ipv4_address: 172.30.0.12
     # Cross-host: the Énóis backend (enois-node2) calls http://enois-node3:8122
     # (or the published port below) directly. UFW restricts this port to the
     # Énóis backend's IP only — no shared docker network across hosts anymore.
@@ -81,7 +88,9 @@ services:
       ENABLE_RECORDING: "0"
       JWT_ALLOW_EMPTY: "0"
     networks:
-      - epapo
+      epapo:
+        # Pinned — see the comment on `web`'s ipv4_address above.
+        ipv4_address: 172.30.0.11
     # Published so Traefik (on docker-prod3) can reach BOSH (/http-bind) and the
     # XMPP websocket (/xmpp-websocket). UFW restricts this port to Traefik's IP.
     ports:
@@ -131,3 +140,6 @@ services:
 networks:
   epapo:
     driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24

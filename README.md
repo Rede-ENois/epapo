@@ -32,7 +32,7 @@ Guia completo de deploy em **[`deploy/README.md`](deploy/README.md)** e o contra
 para o time do Énóis em **[`deploy/INTEGRACAO-ENOIS.md`](deploy/INTEGRACAO-ENOIS.md)**. Resumo:
 
 ```bash
-git clone https://github.com/Rede-ENois/epapo && cd epapo
+git clone https://github.com/Rede-ENois/epapo2 && cd epapo2
 docker network create enois-private
 cp deploy/.env.example deploy/.env      # preencha host, IP privado e segredos
 docker compose -f deploy/docker-compose.yml up -d --build
