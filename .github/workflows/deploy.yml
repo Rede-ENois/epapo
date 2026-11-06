@@ -369,6 +369,11 @@ jobs:
       - name: 🩺 Health check
         env:
           EPAPO_PUBLIC_HOST: ${{ vars.EPAPO_PUBLIC_HOST }}
+          # O domínio XMPP é o mesmo nome público nesta topologia; o passo de deploy
+          # já o define assim. Sem esta linha o `set -u` derruba o passo inteiro na
+          # hora de comparar o MUC, e a falha aparece como se o config estivesse
+          # errado.
+          EPAPO_XMPP_DOMAIN: ${{ vars.EPAPO_PUBLIC_HOST }}
           PORTAINER_BASE_URL: ${{ secrets.PORTAINER_BASE_URL }}
           PORTAINER_API_KEY: ${{ secrets.PORTAINER_API_KEY }}
           PORTAINER_ENDPOINT_ID_PROD: 12
