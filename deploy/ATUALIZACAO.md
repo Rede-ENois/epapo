@@ -6,11 +6,11 @@ Este documento é o processo de trazer o que eles lançam — e o que **não** f
 ## Regra de ouro
 
 **Nada do Epapo sobe para o Jitsi.** Não abrimos PR, não mandamos patch, não comentamos issue lá.
-O repositório do Jitsi é de outra organização; o nosso é o `Rede-ENois/epapo`.
+O repositório do Jitsi é de outra organização; o nosso é o `Rede-ENois/epapo2`.
 
 ## O fork continua (decisão de 2026-11-05)
 
-O `Rede-ENois/epapo` **permanece um fork** do `jitsi/jitsi-meet`. Não usamos o "Sync fork", porque
+O `Rede-ENois/epapo2` **permanece um fork** do `jitsi/jitsi-meet`. Não usamos o "Sync fork", porque
 ele espelha a master deles direto na nossa — sem revisão, sem rodar teste, e com os conflitos do
 nosso lado aparecendo de surpresa.
 
@@ -19,7 +19,7 @@ comparação **no repositório do Jitsi**, com o seletor de base apontando para 
 mudar isso de dentro do fork. Para abrir PR no Epapo, use o link direto:
 
 ```
-https://github.com/Rede-ENois/epapo/pull/new/<branch>
+https://github.com/Rede-ENois/epapo2/pull/new/<branch>
 ```
 
 (é o link que o próprio `git push` imprime). Se o cabeçalho da página de comparação disser
