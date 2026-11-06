@@ -153,6 +153,11 @@ jobs:
       # Primeiro passo: nada aqui pode rodar com configuração pela metade. O host
       # público vai para o Prosody de cada container e para o health check, então
       # vazio não é "usa o padrão" — é um deploy que sobe sem saber onde atende.
+      #
+      # O DNS também é conferido aqui, antes de tocar na stack: com o nome sem
+      # registro, a stack subiria igual e o health check do fim falharia cinco
+      # minutos depois sem dizer que o problema é o nome. Falhar antes é mais
+      # barato e mais honesto.
       - name: ✅ Conferir configuração de produção
         env:
           EPAPO_PUBLIC_HOST: ${{ vars.EPAPO_PUBLIC_HOST }}
@@ -170,6 +175,13 @@ jobs:
             echo "::error::Variáveis de repositório ausentes:${missing}"
             exit 1
           fi
+
+          if ! getent hosts "${EPAPO_PUBLIC_HOST}" >/dev/null 2>&1; then
+            echo "::error::${EPAPO_PUBLIC_HOST} não resolve no DNS. O deploy precisa de um nome \
+          que aponte para o enois-node3, senão não há como provar que subiu."
+            exit 1
+          fi
+          echo "==> ${EPAPO_PUBLIC_HOST} resolve"
 
       # Deploy sempre via Portainer STACK (nunca container avulso).
       #
@@ -320,6 +332,10 @@ jobs:
       - name: 🩺 Health check
         env:
           EPAPO_PUBLIC_HOST: ${{ vars.EPAPO_PUBLIC_HOST }}
+          PORTAINER_BASE_URL: ${{ secrets.PORTAINER_BASE_URL }}
+          PORTAINER_API_KEY: ${{ secrets.PORTAINER_API_KEY }}
+          PORTAINER_ENDPOINT_ID_PROD: 12
+          PROD_STACK_ID: 354
         run: |
           set -euo pipefail
 
@@ -331,5 +347,31 @@ jobs:
             echo "tentativa $i falhou, aguardando..."
             sleep 5
           done
-          echo "health check nao respondeu apos 75s em https://${EPAPO_PUBLIC_HOST}/healthz"
+
+          # Ate aqui este passo só dizia "não respondeu", o que não distingue host
+          # parado, nome sem DNS e container em crash loop. O Portainer sabe qual é.
+          echo "::error::health check não respondeu em https://${EPAPO_PUBLIC_HOST}/healthz"
+          AUTH=(-H "X-API-Key: ${PORTAINER_API_KEY}" -H "Referer: ${PORTAINER_BASE_URL}")
+          API="${PORTAINER_BASE_URL}/api/stacks/${PROD_STACK_ID}?endpointId=${PORTAINER_ENDPOINT_ID_PROD}"
+
+          echo "=== estado da stack ==="
+          curl -s --max-time 20 "${AUTH[@]}" "$API" \
+            | tr ',' '\n' | grep -E '"(Status|Name|UpdateDate)"' | head -5 || true
+
+          echo "=== containers da stack ==="
+          for name in epapo-prod-web-1 epapo-prod-stack-prosody-1 epapo-prod-stack-auth-gateway-1; do
+            curl -s --max-time 20 "${AUTH[@]}" \
+              "${PORTAINER_BASE_URL}/api/endpoints/${PORTAINER_ENDPOINT_ID_PROD}/docker/containers/${name}/json" \
+              | tr ',' '\n' | grep -E '"(Status|Running|ExitCode|RestartCount|OOMKilled)"' | tr '\n' ' '
+            echo " <- ${name}"
+          done
+
+          echo "=== ultimas linhas do auth-gateway (inicia so com os segredos certos) ==="
+          curl -s --max-time 30 "${AUTH[@]}" \
+            "${PORTAINER_BASE_URL}/api/endpoints/${PORTAINER_ENDPOINT_ID_PROD}/docker/containers/epapo-prod-stack-auth-gateway-1/logs?tail=60&stdout=1&stderr=1" \
+            | tr -cd '\11\12\15\40-\176' | tail -n 60 || true
+
+          echo "=== DNS visto de dentro do runner ==="
+          getent hosts "${EPAPO_PUBLIC_HOST}" || echo "::warning::${EPAPO_PUBLIC_HOST} não resolve"
+
           exit 1
