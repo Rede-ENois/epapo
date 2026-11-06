@@ -16,11 +16,9 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # `npm ci` runs with scripts disabled here because package.json's postinstall
-# (patch-package, jetify, android-clean-cmake-cache, android-autolinking) needs
-# the full source tree (android/, patches/) to exist — it isn't copied yet at
-# this point, only the lockfiles, which is what lets this layer cache across
-# builds that don't touch dependencies. The scripts run for real right after
-# `COPY . .` below, once the tree they need is actually present.
+# (patch-package) needs the `patches/` directory, which isn't copied yet at this
+# point — only the lockfiles, which is what lets this layer cache across builds
+# that don't touch dependencies. It runs for real right after `COPY . .` below.
 COPY package.json package-lock.json .npmrc ./
 RUN npm ci --no-audit --no-fund --ignore-scripts
 

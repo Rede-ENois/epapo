@@ -27,20 +27,19 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `npm run lint:lang` - Validate JSON language files
 
 ### Platform-Specific TypeScript
-TypeScript configuration is split between web and native platforms with separate tsconfig files.
+This fork ships web only (browser). The React Native app, the Android/iOS SDKs, the Debian
+packages and the TWA wrapper were removed; `tsconfig.web.json` is the single typecheck project.
 
 ## Architecture Overview
 
-### Multi-Platform Structure
-Jitsi Meet supports both web and React Native platforms with platform-specific file extensions and directories:
-- `.web.ts/.web.tsx` - Web-specific implementations
-- `.native.ts/.native.tsx` - React Native-specific implementations
+### Platform-Specific Files
+This fork is web only. The upstream Jitsi Meet code still carries platform suffixes, so you will
+find `.native.*`, `.android.*` and `.ios.*` files — they are not built or typechecked here:
+- `.web.ts/.web.tsx` - Web implementations (these are the ones that run)
 - `.any.ts/.any.tsx` - Shared cross-platform code
-- `.android.ts/.android.tsx` - Android-specific code
-- `.ios.ts/.ios.tsx` - iOS-specific code
 - `web/` directories - Web-specific components and modules
-- `native/` directories - React Native-specific components and modules
-- `react/features/mobile/` - Native-only features
+- `react/features/mobile/` - Kept because web code imports its reducers and types (background
+  state); it is not an app target
 
 ### Core Directories
 - `react/features/` - Main application features organized by domain (83+ feature modules)
@@ -142,13 +141,11 @@ The project uses WebDriver (WebdriverIO) for end-to-end testing. Test files are 
 ### Build System
 - **Webpack** - Main build system for web bundles
 - **Makefile** - Coordinates build process and asset deployment
-- **Metro** - React Native bundler (configured in `metro.config.js`)
 
 ### Platform-Specific Notes
-- Web builds exclude files matching `**/native/*`, `**/*.native.ts`, etc.
-- Native builds exclude files matching `**/web/*`, `**/*.web.ts`, etc.
-- Use `moduleSuffixes` in TypeScript config to handle platform-specific imports
-- Check `tsconfig.web.json` and `tsconfig.native.json` for platform-specific exclusions
+- The web bundle excludes files matching `**/native/*`, `**/*.native.ts`, etc.
+- `moduleSuffixes` in `tsconfig.web.json` resolves `.web` first, so a web-only implementation wins
+  over the shared one when both exist
 
 ## Environment and Setup Requirements
 
