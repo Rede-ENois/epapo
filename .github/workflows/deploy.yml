@@ -163,8 +163,8 @@ jobs:
           PROD_STACK_ID: 354
           WEB_IMAGE_REF: ${{ env.HARBOR_REGISTRY }}/${{ env.HARBOR_PROJECT }}/${{ env.WEB_IMAGE_NAME }}:${{ needs.build-and-push.outputs.image_tag }}
           AUTH_IMAGE_REF: ${{ env.HARBOR_REGISTRY }}/${{ env.HARBOR_PROJECT }}/${{ env.AUTH_IMAGE_NAME }}:${{ needs.build-and-push.outputs.image_tag }}
-          EPAPO_PUBLIC_HOST: meet.enois.ia.br
-          EPAPO_XMPP_DOMAIN: meet.enois.ia.br
+          EPAPO_PUBLIC_HOST: ${{ vars.EPAPO_PUBLIC_HOST }}
+          EPAPO_XMPP_DOMAIN: ${{ vars.EPAPO_PUBLIC_HOST }}
           EPAPO_PUBLIC_IP: ${{ vars.EPAPO_NODE3_PUBLIC_IP }}
           ENOIS_BACKEND_URL: ${{ vars.ENOIS_BACKEND_URL_PROD }}
           ENOIS_AUTHORIZE_SECRET: ${{ secrets.ENOIS_AUTHORIZE_SECRET }}
@@ -297,14 +297,26 @@ jobs:
             -d @/tmp/epapo-stack-update-payload.json
 
       - name: 🩺 Health check
+        env:
+          EPAPO_PUBLIC_HOST: ${{ vars.EPAPO_PUBLIC_HOST }}
         run: |
+          set -euo pipefail
+
+          # O host público é configuração, não código: sem ele o deploy não tem
+          # como provar que subiu, e um health check contra um host fixo passaria
+          # a mentir no dia em que o domínio mudasse.
+          if [ -z "${EPAPO_PUBLIC_HOST:-}" ]; then
+            echo "::error::A variável EPAPO_PUBLIC_HOST não está definida no repositório."
+            exit 1
+          fi
+
           for i in $(seq 1 15); do
-            if curl -sf --max-time 10 https://meet.enois.ia.br/healthz; then
+            if curl -sf --max-time 10 "https://${EPAPO_PUBLIC_HOST}/healthz"; then
               echo "OK na tentativa $i"
               exit 0
             fi
             echo "tentativa $i falhou, aguardando..."
             sleep 5
           done
-          echo "health check nao respondeu apos 75s"
+          echo "health check nao respondeu apos 75s em https://${EPAPO_PUBLIC_HOST}/healthz"
           exit 1

@@ -310,6 +310,13 @@ a stack no Portainer, endpoint `enois-node3`) em `push`/`workflow_dispatch`
 para `master`. Nada é feito direto no servidor — nem `docker compose up`, nem
 edição de arquivo via SSH.
 
+O host público **não** está no workflow: ele vem da variável de repositório
+`EPAPO_PUBLIC_HOST` (ex.: `meet.enois.ia.br`), usada tanto no `docker-compose`
+da stack quanto no health check do fim do deploy. Sem ela o job de deploy para
+com erro explícito, em vez de subir e depois procurar um host fixo que pode não
+existir mais. O registro DNS desse host precisa apontar para o `enois-node3`
+antes do primeiro deploy — o workflow não cria DNS.
+
 ---
 
 ## 8. Como o Énóis embute o Epapo (API)
