@@ -329,6 +329,19 @@ jobs:
             "${PORTAINER_BASE_URL}/api/stacks/${PROD_STACK_ID}?endpointId=${PORTAINER_ENDPOINT_ID_PROD}" \
             -d @/tmp/epapo-stack-update-payload.json
 
+      # Dois testes, e os dois importam:
+      #
+      #   1. a STACK está de pé — estado dos containers, lido pelo Portainer. Não é
+      #      sonda de rede de propósito: o runner roda em docker-prod4 e o ufw da
+      #      enois-node3 só libera 8120 para o IP do Traefik, então um curl direto
+      #      daqui seria bloqueado e diria "stack caída" com a stack no ar.
+      #   2. o CAMINHO PÚBLICO responde — o nome de EPAPO_PUBLIC_HOST, pelo Traefik.
+      #      É a pergunta "dá para entrar?", que é a que interessa a quem usa, e por
+      #      isso é ela que falha o job.
+      #
+      # Antes deste passo só existia a segunda, e as duas se confundiam no log: stack
+      # inteira no ar com o Traefik sem rota para o nome dava a mesma mensagem de
+      # container em crash loop. Separadas, cada falha aponta para o lugar certo.
       - name: 🩺 Health check
         env:
           EPAPO_PUBLIC_HOST: ${{ vars.EPAPO_PUBLIC_HOST }}
@@ -338,19 +351,61 @@ jobs:
           PROD_STACK_ID: 354
         run: |
           set -euo pipefail
+          AUTH=(-H "X-API-Key: ${PORTAINER_API_KEY}" -H "Referer: ${PORTAINER_BASE_URL}")
+          DOCKER="${PORTAINER_BASE_URL}/api/endpoints/${PORTAINER_ENDPOINT_ID_PROD}/docker"
 
+          # `Running` do container, direto do Docker do host. Container inexistente ou
+          # resposta ilegível conta como "não está rodando": o que importa é provar que
+          # está de pé, não presumir.
+          running() {
+            curl -s --max-time 20 "${AUTH[@]}" "${DOCKER}/containers/$1/json" \
+              | grep -oE '"Running"[[:space:]]*:[[:space:]]*true' >/dev/null && echo true || echo false
+          }
+
+          echo "==> stack: containers na enois-node3"
+          stack_ok=false
           for i in $(seq 1 15); do
-            if curl -sf --max-time 10 "https://${EPAPO_PUBLIC_HOST}/healthz"; then
-              echo "OK na tentativa $i"
-              exit 0
+            up=0
+            total=0
+            for name in epapo-prod-web-1 epapo-prod-stack-prosody-1 epapo-prod-stack-auth-gateway-1; do
+              total=$((total + 1))
+              [ "$(running "${name}")" = "true" ] && up=$((up + 1))
+            done
+            echo " tentativa $i: ${up}/${total} containers rodando"
+            if [ "${up}" = "${total}" ]; then
+              stack_ok=true
+              break
             fi
-            echo "tentativa $i falhou, aguardando..."
             sleep 5
           done
 
+          echo "==> público: https://${EPAPO_PUBLIC_HOST}/healthz"
+          public_ok=false
+          public_status=""
+          for i in $(seq 1 15); do
+            public_status=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 \
+              "https://${EPAPO_PUBLIC_HOST}/healthz" || true)
+            if [ "${public_status}" = "200" ]; then
+              echo " host público respondeu na tentativa $i"
+              public_ok=true
+              break
+            fi
+            echo " tentativa $i falhou (status ${public_status}), aguardando..."
+            sleep 5
+          done
+
+          if [ "${stack_ok}" = "true" ] && [ "${public_ok}" = "true" ]; then
+            echo "OK"
+            exit 0
+          fi
+
           # Ate aqui este passo só dizia "não respondeu", o que não distingue host
-          # parado, nome sem DNS e container em crash loop. O Portainer sabe qual é.
-          echo "::error::health check não respondeu em https://${EPAPO_PUBLIC_HOST}/healthz"
+          # parado, Traefik sem rota e container em crash loop. O Portainer sabe qual é.
+          if [ "${stack_ok}" != "true" ]; then
+            echo "::error::nem todos os containers da stack estão rodando na enois-node3 — o problema é o container, não o Traefik"
+          else
+            echo "::error::a stack está no ar, mas https://${EPAPO_PUBLIC_HOST} não chega nela (status ${public_status}) — o problema está no caminho de fora: registro DNS, router do Traefik ou certificado"
+          fi
           AUTH=(-H "X-API-Key: ${PORTAINER_API_KEY}" -H "Referer: ${PORTAINER_BASE_URL}")
           API="${PORTAINER_BASE_URL}/api/stacks/${PROD_STACK_ID}?endpointId=${PORTAINER_ENDPOINT_ID_PROD}"
 
