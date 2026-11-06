@@ -152,17 +152,15 @@ jobs:
     steps:
       # Deploy sempre via Portainer STACK (nunca container avulso).
       #
-      # BOOTSTRAP PENDENTE: a stack "epapo-prod" ainda não existe no endpoint 12
-      # (enois-node3). O primeiro deploy precisa ser criado manualmente uma vez
-      # via POST /stacks/create/standalone/string (com as imagens já publicadas
-      # no Harbor pelo job acima), e o PROD_STACK_ID abaixo precisa ser atualizado
-      # com o id retornado. Até isso ser feito, este job falha no PUT — esperado.
+      # Stack "epapo-prod" (id 354) bootstrada manualmente em 2026-11-06 no
+      # endpoint 12 (enois-node3), já com as imagens publicadas no Harbor pelo
+      # job acima. Daqui em diante só atualizamos via PUT (este step).
       - name: 🚢 Atualizar stack via Portainer API (endpoint enois-node3)
         env:
           PORTAINER_BASE_URL: ${{ secrets.PORTAINER_BASE_URL }}
           PORTAINER_API_KEY: ${{ secrets.PORTAINER_API_KEY }}
           PORTAINER_ENDPOINT_ID_PROD: 12
-          PROD_STACK_ID: 0 # TODO: preencher após o bootstrap manual da stack
+          PROD_STACK_ID: 354
           WEB_IMAGE_REF: ${{ env.HARBOR_REGISTRY }}/${{ env.HARBOR_PROJECT }}/${{ env.WEB_IMAGE_NAME }}:${{ needs.build-and-push.outputs.image_tag }}
           AUTH_IMAGE_REF: ${{ env.HARBOR_REGISTRY }}/${{ env.HARBOR_PROJECT }}/${{ env.AUTH_IMAGE_NAME }}:${{ needs.build-and-push.outputs.image_tag }}
           EPAPO_PUBLIC_HOST: meet.enois.ia.br
