@@ -211,7 +211,108 @@ liga o JWT emitido pelo gateway à validação do Prosody.
 
 ---
 
-## 7. Como o Énóis embute o Epapo (API)
+## 7. Topologia C — Traefik em host separado (produção Énóis real)
+
+Esta é a topologia que **realmente roda em produção** para `meet.enois.ia.br`.
+Diferente das topologias A/B acima, aqui o TLS/reverse-proxy **não é o `edge`
+nginx do repositório** — é o **Traefik** que já existe em `docker-prod3`, e o
+Epapo roda num terceiro host (`enois-node3`), separado tanto do Traefik quanto
+do backend do Énóis (`enois-node2`). Não há `enois-private` nem rede Docker
+compartilhada entre hosts: cada serviço cross-host fala por **porta publicada
++ UFW restrito ao IP de origem exato**.
+
+```
+Browser (internet pública)
+   │  HTTPS /, /http-bind, /xmpp-websocket           UDP 10000 (mídia)
+   ▼                                                      │
+Traefik (docker-prod3) ──HTTP──► enois-node3:8120 (web)   │
+                        ──HTTP──► enois-node3:8121 (prosody) │
+                                                            ▼
+                                                   enois-node3:10000/udp (jvb, público)
+
+enois-node2 (backend Énóis) ──HTTP──► enois-node3:8122 (auth-gateway)
+                                       (único consumidor; UFW restringe a esse IP)
+```
+
+Por que esta topologia e não o `edge`/A:
+
+- O `edge.conf` deste repo faz **allow só de subnet privada** — mas aqui o
+  Epapo precisa ser alcançável pelo **navegador do usuário final na internet
+  pública** (mídia JVB e sinalização XMPP não passam pelo backend do Énóis).
+  Só `/auth/token` no `auth-gateway` continua privado.
+- `docker-prod3` já tem Traefik operando outros domínios do Énóis/B7cloud; reaproveitar
+  evita um segundo ponto de TLS/cert management.
+- `enois-node3` e `docker-prod3` são hosts diferentes → não dá para usar uma rede
+  Docker bridge comum. Cada serviço cross-host publica porta no host e o outro
+  lado é restrito por IP de origem via `ufw`.
+
+### 7.1. `docker-compose.yml` desta topologia
+
+O `edge` **não é usado**. `web`, `prosody` e `auth-gateway` publicam porta
+direto no host (ver `deploy/docker-compose.yml`):
+
+| Serviço | Porta publicada (host) | Alcançável por | Protege com |
+| --- | --- | --- | --- |
+| `web` | `EPAPO_WEB_PORT` (padrão `8120`) → `80` | Traefik (docker-prod3) | `ufw` restrito ao IP do Traefik |
+| `prosody` | `EPAPO_XMPP_PORT` (padrão `8121`) → `5280` | Traefik (docker-prod3), que expõe `/http-bind` e `/xmpp-websocket` | `ufw` restrito ao IP do Traefik |
+| `auth-gateway` | `EPAPO_AUTH_PORT` (padrão `8122`) → `8090` | Backend Énóis (enois-node2) | `ufw` restrito ao IP do enois-node2 |
+| `jvb` | `JVB_PORT` (padrão `10000/udp`) | **Internet pública** (qualquer participante) | nenhuma — é mídia, precisa ser aberta |
+
+`EPAPO_PUBLIC_IP` no `.env` é o IP público do `enois-node3` (vai em
+`DOCKER_HOST_ADDRESS` do `jvb`, para o ICE/SRTP anunciar o IP certo).
+
+### 7.2. `ufw` no `enois-node3`
+
+```bash
+# nunca habilite ufw sem liberar SSH primeiro — risco de lockout
+ufw allow 22/tcp
+ufw allow 9001/tcp                                    # Portainer agent
+ufw allow from <IP_DO_TRAEFIK_DOCKER_PROD3> to any port 8120 proto tcp
+ufw allow from <IP_DO_TRAEFIK_DOCKER_PROD3> to any port 8121 proto tcp
+ufw allow from <IP_DO_ENOIS_NODE2> to any port 8122 proto tcp
+ufw allow 10000/udp                                   # mídia JVB, público mesmo
+ufw enable
+```
+
+### 7.3. Traefik (`docker-prod3`)
+
+Como `enois-node3` não está na mesma rede Docker do Traefik, os backends do
+`dynamic.yml` usam **IP:porta cru** (file provider), não nome de serviço:
+
+```yaml
+http:
+  routers:
+    epapo-web:
+      rule: "Host(`meet.enois.ia.br`) && !PathPrefix(`/http-bind`) && !PathPrefix(`/xmpp-websocket`)"
+      service: epapo-web
+      tls: { certResolver: cloudflare }
+    epapo-xmpp:
+      rule: "Host(`meet.enois.ia.br`) && (PathPrefix(`/http-bind`) || PathPrefix(`/xmpp-websocket`))"
+      service: epapo-xmpp
+      tls: { certResolver: cloudflare }
+  services:
+    epapo-web:
+      loadBalancer:
+        servers: [{ url: "http://<IP_ENOIS_NODE3>:8120" }]
+    epapo-xmpp:
+      loadBalancer:
+        servers: [{ url: "http://<IP_ENOIS_NODE3>:8121" }]
+```
+
+`/auth` **não** tem rota no Traefik: o `auth-gateway` nem está na rede do
+Traefik, é inalcançável pelo navegador por construção, não só por `404`.
+
+### 7.4. Deploy
+
+Sem QA: só produção, deploy via GitHub Actions (hosted runner builda e dá push
+no Harbor `enois/epapo-web` e `enois/epapo-auth`; self-hosted runner atualiza
+a stack no Portainer, endpoint `enois-node3`) em `push`/`workflow_dispatch`
+para `master`. Nada é feito direto no servidor — nem `docker compose up`, nem
+edição de arquivo via SSH.
+
+---
+
+## 8. Como o Énóis embute o Epapo (API)
 
 Não há apps nem tela de login própria. O Énóis usa o Epapo **por dentro**, via
 [External API do Jitsi](https://jitsi.github.io/handbook/docs/dev-guide/dev-guide-iframe).
@@ -273,7 +374,7 @@ O JWT vale `JITSI_JWT_TTL_SECONDS` (padrão 1h). Antes de expirar, o backend do
 
 ---
 
-## 8. Variáveis do auth gateway (referência rápida)
+## 9. Variáveis do auth gateway (referência rápida)
 
 | Variável | Obrigatória | Descrição |
 | --- | --- | --- |
@@ -305,7 +406,7 @@ pedido e nada fica guardado no Epapo. Detalhes em
 
 ---
 
-## 9. Operação
+## 10. Operação
 
 ```bash
 # logs
@@ -330,7 +431,7 @@ docker compose -f deploy/docker-compose.yml down
 
 ---
 
-## 10. Checklist de segurança
+## 11. Checklist de segurança
 
 - [ ] `JITSI_APP_SECRET` forte e igual nos dois lados (gateway e Prosody).
 - [ ] `EPAPO_INTERNAL_TOKEN` e `ENOIS_AUTHORIZE_SECRET` diferentes entre si, fortes, e só nos containers.
