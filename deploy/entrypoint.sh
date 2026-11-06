@@ -53,6 +53,12 @@ mkdir -p "${WEB_ROOT}/epapo-runtime"
     echo "if (typeof config !== 'undefined') {"
     echo "    config.hosts = config.hosts || {};"
     echo "    config.hosts.domain = '${EPAPO_XMPP_DOMAIN}';"
+    # O MUC tem de ser dito explicitamente. O config.js de origem traz
+    # `muc: 'conference.' + subdomain + 'jitsi-meet.example.com'`, e trocar só o
+    # `domain` deixa o app procurando a sala num componente que o prosody não
+    # serve: a tela fica em "conectando" e a chamada nunca abre. O prosody desta
+    # stack publica o MUC em `muc.<domínio>` (XMPP_MUC_DOMAIN no compose).
+    echo "    config.hosts.muc = 'muc.${EPAPO_XMPP_DOMAIN}';"
     echo "    config.bosh = 'https://${EPAPO_PUBLIC_HOST}${EPAPO_BOSH_PATH}';"
     echo "    config.websocket = 'wss://${EPAPO_PUBLIC_HOST}${EPAPO_WEBSOCKET_PATH}';"
     if [ "${ENOIS_ENABLED}" = "true" ]; then

@@ -482,13 +482,30 @@ jobs:
             sleep 5
           done
 
+          # O config.js que o navegador recebe tem de apontar o MUC para o componente que
+          # o prosody serve. Trocar só `hosts.domain` deixa o app procurando a sala em
+          # `conference.jitsi-meet.example.com`: a tela fica em "conectando" e a chamada
+          # nunca abre, com o BOSH respondendo normalmente. O sintoma não aparece em
+          # nenhuma outra sonda, por isso é verificado aqui.
+          echo "==> config: domínio do MUC no que o navegador recebe"
+          muc_ok=false
+          served_config=$(curl -s --max-time 20 "https://${EPAPO_PUBLIC_HOST}/" || true)
+          served_muc=$(printf '%s' "${served_config}" | grep -oE "config\.hosts\.muc[[:space:]]*=[[:space:]]*'[^']*'" | tail -1 | sed -E "s/.*'([^']*)'/\1/")
+          if [ "${served_muc}" = "muc.${EPAPO_XMPP_DOMAIN}" ]; then
+            echo " MUC servido: ${served_muc}"
+            muc_ok=true
+          else
+            echo "::error::o config.js servido aponta o MUC para '${served_muc:-nada}', não para muc.${EPAPO_XMPP_DOMAIN}."
+            echo "Com isso o app entra num componente que o prosody não serve e a chamada fica em 'conectando'."
+          fi
+
           # O gateway imprime no boot o backend com que vai falar. É a única prova de
           # "conectado ao ambiente X" que não depende de rede: o runner não alcança a
           # porta 8122 (o ufw a fecha para todo mundo menos o IP do backend), então uma
           # sonda de rede dali mediria o firewall. O log diz o que foi configurado.
           echo "==> gateway: backend configurado"
           gateway_log=$(curl -s --max-time 20 "${AUTH[@]}" \
-            "${DOCKER}/containers/epapo-prod-stack-auth-gateway-1/logs?tail=40&stdout=1&stderr=1" \
+            "${DOCKER}/containers/${project}-auth-gateway-1/logs?tail=40&stdout=1&stderr=1" \
             | tr -cd '\11\12\15\40-\176' || true)
           gateway_backend=$(printf '%s' "${gateway_log}" | grep -oE 'authorize=[^ )]*' | tail -1 | cut -d= -f2-)
           if [ -n "${gateway_backend}" ]; then
@@ -497,7 +514,8 @@ jobs:
             echo "::warning::não achei o backend no log do gateway (ele pode ter subido antes deste deploy)"
           fi
 
-          if [ "${stack_ok}" = "true" ] && [ "${public_ok}" = "true" ] && [ "${xmpp_ok}" = "true" ]; then
+          if [ "${stack_ok}" = "true" ] && [ "${public_ok}" = "true" ] && [ "${xmpp_ok}" = "true" ] \
+            && [ "${muc_ok}" = "true" ]; then
             echo "OK"
             exit 0
           fi
@@ -506,6 +524,17 @@ jobs:
             echo "::error::a página abre, mas o XMPP recusa ${EPAPO_PUBLIC_HOST}: com o prosody"
             echo "num domínio diferente do resto da stack, ninguém entra em sala."
             echo "Resposta do BOSH: ${xmpp_body}"
+            exit 1
+          fi
+
+          # O MUC errado é o caso em que tudo responde e a chamada ainda não abre. Ele
+          # vem antes do diagnóstico de rede porque a página está no ar (status 200) e
+          # a mensagem de "caminho de fora" mandaria procurar no lugar errado.
+          if [ "${muc_ok}" != "true" ] && [ "${public_ok}" = "true" ]; then
+            echo "::error::a página abre e o XMPP aceita o domínio, mas o config.js servido"
+            echo "aponta o MUC para '${served_muc:-nada}' em vez de muc.${EPAPO_XMPP_DOMAIN}."
+            echo "O app entra num componente que o prosody não serve: a chamada fica em"
+            echo "'conectando' e nunca abre. Corrija o entrypoint do container web."
             exit 1
           fi
 
@@ -524,7 +553,7 @@ jobs:
             | tr ',' '\n' | grep -E '"(Status|Name|UpdateDate)"' | head -5 || true
 
           echo "=== containers da stack ==="
-          for name in epapo-prod-web-1 epapo-prod-stack-prosody-1 epapo-prod-stack-auth-gateway-1; do
+          for name in ${project}-web-1 ${project}-prosody-1 ${project}-auth-gateway-1; do
             curl -s --max-time 20 "${AUTH[@]}" \
               "${PORTAINER_BASE_URL}/api/endpoints/${PORTAINER_ENDPOINT_ID_PROD}/docker/containers/${name}/json" \
               | tr ',' '\n' | grep -E '"(Status|Running|ExitCode|RestartCount|OOMKilled)"' | tr '\n' ' '
@@ -533,7 +562,7 @@ jobs:
 
           echo "=== ultimas linhas do auth-gateway (inicia so com os segredos certos) ==="
           curl -s --max-time 30 "${AUTH[@]}" \
-            "${PORTAINER_BASE_URL}/api/endpoints/${PORTAINER_ENDPOINT_ID_PROD}/docker/containers/epapo-prod-stack-auth-gateway-1/logs?tail=60&stdout=1&stderr=1" \
+            "${PORTAINER_BASE_URL}/api/endpoints/${PORTAINER_ENDPOINT_ID_PROD}/docker/containers/${project}-auth-gateway-1/logs?tail=60&stdout=1&stderr=1" \
             | tr -cd '\11\12\15\40-\176' | tail -n 60 || true
 
           echo "=== DNS visto de dentro do runner ==="
