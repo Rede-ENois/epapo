@@ -27,10 +27,15 @@ permissions: {}
 
 jobs:
   authorize:
+    # Énóis: the GitHub App and the two org teams below belong to the jitsi upstream. In this fork
+    # they do not exist, so the job failed on every PR without ever deciding anything. The PR tests
+    # stay disabled until the app, its secrets and both team variables are configured here.
     if: >-
-      github.event_name != 'issue_comment' ||
+      vars.PR_TEST_ADMIN_TEAM != '' &&
+      vars.PR_TEST_TRUSTED_TEAM != '' &&
+      (github.event_name != 'issue_comment' ||
       (github.event.issue.pull_request &&
-       (contains(github.event.comment.body, 'ok to test') || contains(github.event.comment.body, 'test this please')))
+       (contains(github.event.comment.body, 'ok to test') || contains(github.event.comment.body, 'test this please'))))
     runs-on: ubuntu-latest
     permissions:
       issues: write
