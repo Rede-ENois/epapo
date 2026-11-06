@@ -386,14 +386,50 @@ jobs:
               | grep -oE '"Running"[[:space:]]*:[[:space:]]*true' >/dev/null && echo true || echo false
           }
 
-          echo "==> stack: containers na enois-node3"
+          # Os nomes dos containers NÃO são fixos: o Portainer prefixa com o nome do
+          # projeto da stack e sufixa com o índice do serviço. Uma lista escrita à mão
+          # (`epapo-prod-stack-*`) já reprovou um deploy que estava no ar, porque o
+          # prefixo real era outro. `deploy/stack-services.py` resolve projeto e
+          # serviços a partir da própria stack; a lógica fica num arquivo testável.
+          STACK_API="${PORTAINER_BASE_URL}/api/stacks/${PROD_STACK_ID}?endpointId=${PORTAINER_ENDPOINT_ID_PROD}"
+          curl -s --max-time 20 "${AUTH[@]}" "${STACK_API}" -o /tmp/epapo-stack.json || true
+
+          # Containers vivos do Compose: a única fonte que reflete o host.
+          compose_label='%7B%22label%22%3A%5B%22com.docker.compose.project%22%5D%7D'
+          curl -s --max-time 30 "${AUTH[@]}" \
+            "${DOCKER}/containers/json?all=1&filters=${compose_label}" -o /tmp/epapo-containers.json || true
+
+          project=$(python3 deploy/stack-services.py /tmp/epapo-stack.json 2>/dev/null || true)
+          if [ -z "${project}" ]; then
+            project=$(python3 deploy/stack-services.py /tmp/epapo-stack.json \
+              --containers /tmp/epapo-containers.json 2>/dev/null || true)
+          fi
+          services=""
+          if [ -n "${project}" ]; then
+            services=$(python3 deploy/stack-services.py --services-of "${project}" \
+              /tmp/epapo-stack.json \
+              --containers /tmp/epapo-containers.json \
+              --compose /tmp/epapo-prod-stack.yml 2>/dev/null || true)
+          fi
+
+          if [ -z "${project}" ] || [ -z "${services}" ]; then
+            echo "::error::não consegui identificar o projeto e os serviços da stack ${PROD_STACK_ID}."
+            echo "Sem isso não há como provar que os containers subiram. Resposta da stack:"
+            head -c 500 /tmp/epapo-stack.json 2>/dev/null || true
+            echo
+            echo "Resposta dos containers:"
+            head -c 500 /tmp/epapo-containers.json 2>/dev/null || true
+            exit 1
+          fi
+
+          echo "==> stack: containers de ${project} na enois-node3 (serviços: ${services})"
           stack_ok=false
           for i in $(seq 1 15); do
             up=0
             total=0
-            for name in epapo-prod-web-1 epapo-prod-stack-prosody-1 epapo-prod-stack-auth-gateway-1; do
+            for svc in ${services}; do
               total=$((total + 1))
-              [ "$(running "${name}")" = "true" ] && up=$((up + 1))
+              [ "$(running "${project}-${svc}-1")" = "true" ] && up=$((up + 1))
             done
             echo " tentativa $i: ${up}/${total} containers rodando"
             if [ "${up}" = "${total}" ]; then
