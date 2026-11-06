@@ -399,14 +399,117 @@ jobs:
           curl -s --max-time 30 "${AUTH[@]}" \
             "${DOCKER}/containers/json?all=1&filters=${compose_label}" -o /tmp/epapo-containers.json || true
 
-          project=$(python3 deploy/stack-services.py /tmp/epapo-stack.json 2>/dev/null || true)
+          # O job de deploy não faz checkout do repositório (o runner só fala com a API
+          # do Portainer), então o script versionado pode não estar aqui. Sem o arquivo,
+          # `python3 deploy/stack-services.py` falha com "no such file" e o guard acaba
+          # acusando que a stack não tem nome — mensagem enganosa, o defeito é a ausência
+          # do script. Ele é procurado no diretório de trabalho e, se ausente, o mesmo
+          # cálculo é feito inline.
+          script=$(ls deploy/stack-services.py ./stack-services.py 2>/dev/null | head -1 || true)
+          resolve_stack() {
+            if [ -n "${script}" ]; then
+              python3 "${script}" "$@"
+            else
+              python3 - "$@" <<'PYEOF'
+          import json, re, sys
+
+          argv = sys.argv[1:]
+          stack_path = None
+          project = None
+          containers_path = None
+          compose_path = None
+          mode = None
+          i = 0
+          while i < len(argv):
+              a = argv[i]
+              if a == "--services-of":
+                  mode, project = "services", argv[i + 1]; i += 2
+              elif a == "--containers":
+                  containers_path = argv[i + 1]; i += 2
+              elif a == "--compose":
+                  compose_path = argv[i + 1]; i += 2
+              elif a == "--project-from":
+                  stack_path = argv[i + 1]; i += 2
+              else:
+                  stack_path = a; i += 1
+
+          def load_json(path):
+              try:
+                  if path is None:
+                      return None
+                  with open(path, encoding="utf-8") as fh:
+                      return json.load(fh)
+              except (OSError, ValueError):
+                  return None
+
+          def compose_services(text):
+              names, inside = [], False
+              for line in (text or "").splitlines():
+                  if re.match(r"^services:\s*$", line):
+                      inside = True
+                      continue
+                  if not inside:
+                      continue
+                  if re.match(r"^\S", line):
+                      break
+                  m = re.match(r"^  ([A-Za-z0-9][A-Za-z0-9_.-]*):\s*$", line)
+                  if m:
+                      names.append(m.group(1))
+              return names
+
+          stack = load_json(stack_path)
+          containers = load_json(containers_path)
+
+          if mode == "services":
+              candidates = []
+              if isinstance(stack, dict):
+                  candidates.append(compose_services(stack.get("StackFileContent") or ""))
+              if compose_path:
+                  try:
+                      with open(compose_path, encoding="utf-8") as fh:
+                          candidates.append(compose_services(fh.read()))
+                  except OSError:
+                      candidates.append([])
+              found = set()
+              for c in containers or []:
+                  if not isinstance(c, dict):
+                      continue
+                  labels = c.get("Labels") or {}
+                  if labels.get("com.docker.compose.project", "") == project:
+                      svc = labels.get("com.docker.compose.service", "")
+                      if svc:
+                          found.add(svc)
+              candidates.append(sorted(found))
+              for candidate in candidates:
+                  if candidate:
+                      print(" ".join(candidate))
+                      sys.exit(0)
+              sys.exit(1)
+
+          name = stack.get("Name") if isinstance(stack, dict) else None
+          if not name:
+              counts = {}
+              for c in containers or []:
+                  if isinstance(c, dict):
+                      lbl = (c.get("Labels") or {}).get("com.docker.compose.project", "")
+                      if lbl:
+                          counts[lbl] = counts.get(lbl, 0) + 1
+              name = max(counts, key=counts.get) if counts else ""
+          if not name:
+              sys.exit(1)
+          print(name)
+          PYEOF
+            fi
+          }
+
+          project=$(resolve_stack /tmp/epapo-stack.json 2>/dev/null || true)
           if [ -z "${project}" ]; then
-            project=$(python3 deploy/stack-services.py /tmp/epapo-stack.json \
+            project=$(resolve_stack /tmp/epapo-stack.json \
               --containers /tmp/epapo-containers.json 2>/dev/null || true)
           fi
           services=""
           if [ -n "${project}" ]; then
-            services=$(python3 deploy/stack-services.py --services-of "${project}" \
+            services=$(resolve_stack --services-of "${project}" \
               /tmp/epapo-stack.json \
               --containers /tmp/epapo-containers.json \
               --compose /tmp/epapo-prod-stack.yml 2>/dev/null || true)
