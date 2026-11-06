@@ -1,8 +1,14 @@
 # Epapo
 
-Videoconferência do **Énóis** — um fork do [Jitsi Meet](https://jitsi.org) preparado
-para rodar na rede do Énóis, com identidade delegada à sessão nativa do Énóis e
-acesso restrito à subnet privada.
+Videoconferência do **Énóis**: a sala de chamadas e de mentorias da rede, com
+identidade delegada à sessão nativa do Énóis e acesso restrito à subnet privada.
+
+O Epapo é uma obra derivada do [Jitsi Meet](https://jitsi.org) (Apache 2.0). A base
+continua sendo do Jitsi — o `LICENSE` é o deles e a atribuição está em
+[`NOTICE`](NOTICE) e [`THIRD-PARTY.md`](THIRD-PARTY.md) —, mas o produto, a marca, a
+identidade e o deploy são nossos. O que o Jitsi lança entra por atualização
+controlada, não por espelhamento automático: ver
+[`deploy/ATUALIZACAO.md`](deploy/ATUALIZACAO.md).
 
 <p align="center">
   <img src="images/epapologo.png" width="160" alt="Epapo" />

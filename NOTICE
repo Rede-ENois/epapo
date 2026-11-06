@@ -1,0 +1,23 @@
+Epapo
+=====
+
+Este produto é uma obra derivada do Jitsi Meet.
+
+    Jitsi Meet
+    Copyright (c) Jitsi contributors
+    https://github.com/jitsi/jitsi-meet
+    Licenciado sob a Apache License, Version 2.0 (ver LICENSE)
+
+O código do Epapo foi alterado a partir do Jitsi Meet. As alterações incluem, entre outras:
+
+  - identidade e marca próprias (Epapo), incluindo ícones, títulos e manifest;
+  - ponte de autorização com o backend do Énóis (deploy/auth-gateway), que decide quem entra
+    em cada sala antes de o token ser assinado;
+  - captura do momento da tela para a denúncia de chamada;
+  - remoção da promoção de apps de loja e da barra de download;
+  - deploy próprio (deploy/), restrito à rede privada do Énóis.
+
+O texto completo da licença está em LICENSE. A lista de dependências de terceiros e suas licenças
+está em THIRD-PARTY.md.
+
+Este arquivo deve ser mantido em todas as distribuições do Epapo.
