@@ -37,6 +37,8 @@
 const crypto = require('crypto');
 const http = require('http');
 const https = require('https');
+const net = require('net');
+const tls = require('tls');
 const { URL } = require('url');
 
 /**
@@ -70,6 +72,22 @@ function required(name) {
     }
 
     return value;
+}
+
+/**
+ * Reads a PEM certificate/key that travels base64-encoded.
+ *
+ * The stack compose is generated from a shell heredoc, where a raw PEM would
+ * break the YAML on its line breaks. Absent stays absent: a gateway without a
+ * certificate keeps serving plaintext exactly as before.
+ *
+ * @param {string} name - Variable name.
+ * @returns {string|undefined} The decoded PEM, or undefined when unset.
+ */
+function pemFromBase64(name) {
+    const value = env(name);
+
+    return value ? Buffer.from(value, 'base64').toString('utf8') : undefined;
 }
 
 const CONFIG = {
@@ -119,7 +137,21 @@ const CONFIG = {
     xmppDomain: required('EPAPO_XMPP_DOMAIN'),
     jwtTtlSeconds: Number(env('JITSI_JWT_TTL_SECONDS', '3600')),
 
-    enoisTimeoutMs: Number(env('ENOIS_TIMEOUT_MS', '5000'))
+    enoisTimeoutMs: Number(env('ENOIS_TIMEOUT_MS', '5000')),
+
+    // --- Optional TLS on the same port -------------------------------------
+    // The backend that consumes this gateway lives on a different host than
+    // this one, with no private network between them: the token request carries
+    // a server secret, so the hop has to be encrypted. A separate TLS port
+    // would need its own firewall rule and its own rollout ordering; instead
+    // the same listener answers both, deciding by the first byte (a TLS
+    // ClientHello starts with 0x16, an HTTP method never does). Callers that
+    // already speak http to this port keep working untouched.
+    //
+    // Certificate absent = no TLS, and the listener is the plain server it has
+    // always been — a stack that never configured this cannot regress.
+    tlsCert: pemFromBase64('EPAPO_AUTH_TLS_CERT'),
+    tlsKey: pemFromBase64('EPAPO_AUTH_TLS_KEY')
 };
 
 {
@@ -130,6 +162,15 @@ const CONFIG = {
         throw new Error(
             'EPAPO_INTERNAL_TOKEN_QA, ENOIS_BACKEND_URL_QA e ENOIS_AUTHORIZE_SECRET_QA '
             + 'precisam ser definidas juntas (ambiente QA incompleto é um erro de boot, não um fallback silencioso para prod).'
+        );
+    }
+
+    // Half a certificate is a boot-time mistake, not a listener nobody can use:
+    // the port would keep answering plaintext while the operator believes it
+    // is encrypted.
+    if (Boolean(CONFIG.tlsCert) !== Boolean(CONFIG.tlsKey)) {
+        throw new Error(
+            'EPAPO_AUTH_TLS_CERT e EPAPO_AUTH_TLS_KEY precisam ser definidas juntas (ou nenhuma).'
         );
     }
 }
@@ -550,19 +591,72 @@ function createServer() {
     return http.createServer(handler);
 }
 
+/**
+ * Creates the listener that serves both plaintext and TLS on one port.
+ *
+ * The first byte decides: a TLS ClientHello opens with the record type `0x16`
+ * and an HTTP request never does, so the socket is handed to a `TLSSocket` or
+ * to the plain server as-is. Bytes read while deciding are pushed back, so
+ * neither path sees a shortened request.
+ *
+ * Without a certificate this is exactly the plain server `createServer()`
+ * returns.
+ *
+ * @returns {import('net').Server|import('http').Server} The listener.
+ */
+function createListener() {
+    const httpServer = createServer();
+
+    if (!CONFIG.tlsCert || !CONFIG.tlsKey) {
+        return httpServer;
+    }
+
+    const context = tls.createSecureContext({ cert: CONFIG.tlsCert, key: CONFIG.tlsKey });
+
+    const listener = net.createServer(socket => {
+        // Só a fase de decisão tem prazo: um socket que conecta e não manda nada
+        // não pode ficar pendurado. Depois de entregue, quem manda no timeout é o
+        // servidor HTTP (que também cuida de keep-alive).
+        socket.setTimeout(30000, () => socket.destroy());
+
+        socket.once('data', chunk => {
+            socket.setTimeout(0);
+            socket.pause();
+            socket.unshift(chunk);
+
+            if (chunk[0] === 0x16) {
+                const secureSocket = new tls.TLSSocket(socket, { isServer: true, secureContext: context });
+
+                secureSocket.on('error', () => secureSocket.destroy());
+                httpServer.emit('connection', secureSocket);
+            } else {
+                httpServer.emit('connection', socket);
+            }
+
+            process.nextTick(() => socket.resume());
+        });
+    });
+
+    listener.on('close', () => httpServer.close());
+
+    return listener;
+}
+
 if (require.main === module) {
-    const server = createServer();
+    const server = createListener();
 
     server.listen(CONFIG.port, CONFIG.host, () => {
         // eslint-disable-next-line no-console
         console.log(`epapo-auth-gateway listening on ${CONFIG.host}:${CONFIG.port} (authorize=${CONFIG.enoisBaseUrl}`
-            + `${CONFIG.enoisBaseUrlQa ? `, qa=${CONFIG.enoisBaseUrlQa}` : ''})`);
+            + `${CONFIG.enoisBaseUrlQa ? `, qa=${CONFIG.enoisBaseUrlQa}` : ''}`
+            + `${CONFIG.tlsCert ? ', tls=on' : ', tls=off'})`);
     });
 }
 
 module.exports = {
     handler,
     createServer,
+    createListener,
     mintJwt,
     buildClaims,
     authorizeEntry,

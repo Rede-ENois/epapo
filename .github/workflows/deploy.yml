@@ -221,6 +221,10 @@ jobs:
           EPAPO_INTERNAL_TOKEN_QA: ${{ secrets.EPAPO_INTERNAL_TOKEN_QA }}
           ENOIS_BACKEND_URL_QA: ${{ vars.ENOIS_BACKEND_URL_QA }}
           ENOIS_AUTHORIZE_SECRET_QA: ${{ secrets.ENOIS_AUTHORIZE_SECRET_QA }}
+          # TLS do gateway na mesma porta 8122 (http continua valendo para quem já
+          # fala http). Sem os dois, o gateway segue em texto claro como antes.
+          EPAPO_AUTH_TLS_CERT: ${{ secrets.EPAPO_AUTH_TLS_CERT }}
+          EPAPO_AUTH_TLS_KEY: ${{ secrets.EPAPO_AUTH_TLS_KEY }}
           JITSI_APP_SECRET: ${{ secrets.JITSI_APP_SECRET }}
           JICOFO_AUTH_PASSWORD: ${{ secrets.JICOFO_AUTH_PASSWORD }}
           JVB_AUTH_PASSWORD: ${{ secrets.JVB_AUTH_PASSWORD }}
@@ -260,6 +264,8 @@ jobs:
                 EPAPO_INTERNAL_TOKEN_QA: ${EPAPO_INTERNAL_TOKEN_QA}
                 ENOIS_BACKEND_URL_QA: ${ENOIS_BACKEND_URL_QA}
                 ENOIS_AUTHORIZE_SECRET_QA: ${ENOIS_AUTHORIZE_SECRET_QA}
+                EPAPO_AUTH_TLS_CERT: ${EPAPO_AUTH_TLS_CERT}
+                EPAPO_AUTH_TLS_KEY: ${EPAPO_AUTH_TLS_KEY}
                 EPAPO_XMPP_DOMAIN: ${EPAPO_XMPP_DOMAIN}
                 JITSI_APP_ID: epapo
                 JITSI_APP_SECRET: ${JITSI_APP_SECRET}
@@ -634,8 +640,34 @@ jobs:
             echo "::warning::não achei o backend no log do gateway (ele pode ter subido antes deste deploy)"
           fi
 
+          # O TLS é a única coisa aqui que o log não prova: um gateway com o
+          # certificado carregado e um sem ele imprimem a mesma linha de backend.
+          # O que prova é o handshake, e ele pode ser feito de dentro do próprio
+          # container — o runner não alcança a 8122, mas o container alcança a si
+          # mesmo. Sem certificado configurado, o esperado é justamente não haver
+          # TLS, e o teste cobra o contrário.
+          echo "==> gateway: TLS na porta do gateway"
+          tls_ok=false
+          if [ -n "${EPAPO_AUTH_TLS_CERT:-}" ]; then
+            tls_probe=$(curl -s --max-time 20 "${AUTH[@]}" \
+              "${DOCKER}/containers/${project}-auth-gateway-1/exec" \
+              -H "Content-Type: application/json" \
+              -d '{"AttachStdout":true,"AttachStderr":true,"Cmd":["node","-e","const t=require(\"tls\");const s=t.connect({host:\"127.0.0.1\",port:process.env.EPAPO_AUTH_PORT||8090,rejectUnauthorized:false},()=>{console.log(\"tls-ok\");s.end();});s.on(\"error\",e=>{console.log(\"tls-fail:\"+e.message);});"]}' \
+              | tr -cd '\11\12\15\40-\176' || true)
+            if printf '%s' "${tls_probe}" | grep -q 'tls-ok'; then
+              echo " handshake TLS respondeu na porta do gateway"
+              tls_ok=true
+            else
+              echo "::error::o certificado está configurado, mas a porta do gateway não completou um handshake TLS."
+              echo "Resposta da sonda: ${tls_probe}"
+            fi
+          else
+            echo " certificado não configurado: gateway segue em texto claro (estado anterior)"
+            tls_ok=true
+          fi
+
           if [ "${stack_ok}" = "true" ] && [ "${public_ok}" = "true" ] && [ "${xmpp_ok}" = "true" ] \
-            && [ "${muc_ok}" = "true" ]; then
+            && [ "${muc_ok}" = "true" ] && [ "${tls_ok}" = "true" ]; then
             echo "OK"
             exit 0
           fi
