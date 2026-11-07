@@ -44,7 +44,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: 🧪 Testes do auth-gateway (node --test, sem toolchain local)
-        run: node --test deploy/auth-gateway/
+        run: node --test deploy/auth-gateway/server.test.js
 
       - name: ⚙️ Configurar Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -85,7 +85,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: 🧪 Testes do auth-gateway (node --test, sem toolchain local)
-        run: node --test deploy/auth-gateway/
+        run: node --test deploy/auth-gateway/server.test.js
 
       - name: 🏷️ Definir tags
         id: vars
