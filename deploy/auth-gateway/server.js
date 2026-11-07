@@ -155,13 +155,14 @@ const CONFIG = {
 };
 
 {
-    const qaVars = [CONFIG.internalTokenQa, CONFIG.enoisBaseUrlQa, CONFIG.enoisAuthorizeSecretQa];
+    const qaVars = [ CONFIG.internalTokenQa, CONFIG.enoisBaseUrlQa, CONFIG.enoisAuthorizeSecretQa ];
     const qaVarsSet = qaVars.filter(Boolean).length;
 
     if (qaVarsSet > 0 && qaVarsSet < qaVars.length) {
         throw new Error(
             'EPAPO_INTERNAL_TOKEN_QA, ENOIS_BACKEND_URL_QA e ENOIS_AUTHORIZE_SECRET_QA '
-            + 'precisam ser definidas juntas (ambiente QA incompleto é um erro de boot, não um fallback silencioso para prod).'
+            + 'precisam ser definidas juntas (ambiente QA incompleto é um erro de boot, '
+            + 'não um fallback silencioso para prod).'
         );
     }
 
@@ -182,10 +183,12 @@ const CONFIG = {
  */
 function selectEnoisTarget(presentedInternalToken) {
     if (constantTimeEquals(presentedInternalToken, CONFIG.internalToken)) {
-        return { enoisBaseUrl: CONFIG.enoisBaseUrl, enoisAuthorizeSecret: CONFIG.enoisAuthorizeSecret };
+        return { enoisBaseUrl: CONFIG.enoisBaseUrl,
+            enoisAuthorizeSecret: CONFIG.enoisAuthorizeSecret };
     }
     if (CONFIG.internalTokenQa && constantTimeEquals(presentedInternalToken, CONFIG.internalTokenQa)) {
-        return { enoisBaseUrl: CONFIG.enoisBaseUrlQa, enoisAuthorizeSecret: CONFIG.enoisAuthorizeSecretQa };
+        return { enoisBaseUrl: CONFIG.enoisBaseUrlQa,
+            enoisAuthorizeSecret: CONFIG.enoisAuthorizeSecretQa };
     }
 
     return null;
@@ -611,7 +614,8 @@ function createListener() {
         return httpServer;
     }
 
-    const context = tls.createSecureContext({ cert: CONFIG.tlsCert, key: CONFIG.tlsKey });
+    const context = tls.createSecureContext({ cert: CONFIG.tlsCert,
+        key: CONFIG.tlsKey });
 
     const listener = net.createServer(socket => {
         // Só a fase de decisão tem prazo: um socket que conecta e não manda nada
@@ -625,7 +629,8 @@ function createListener() {
             socket.unshift(chunk);
 
             if (chunk[0] === 0x16) {
-                const secureSocket = new tls.TLSSocket(socket, { isServer: true, secureContext: context });
+                const secureSocket = new tls.TLSSocket(socket, { isServer: true,
+                    secureContext: context });
 
                 secureSocket.on('error', () => secureSocket.destroy());
                 httpServer.emit('connection', secureSocket);

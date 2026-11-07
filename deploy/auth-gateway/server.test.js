@@ -401,12 +401,13 @@ test('EPAPO_INTERNAL_TOKEN_QA sozinha (sem URL/segredo QA) é erro de boot, não
 });
 
 test('com ambiente QA configurado, cada segredo é roteado para seu próprio backend Énóis', async () => {
-    const qaInternal = 'interno-qa-' + crypto.randomBytes(8).toString('hex');
-    const qaBridge = 'ponte-qa-' + crypto.randomBytes(8).toString('hex');
+    const qaInternal = `interno-qa-${crypto.randomBytes(8).toString('hex')}`;
+    const qaBridge = `ponte-qa-${crypto.randomBytes(8).toString('hex')}`;
 
     const qaCalls = [];
     const qaStub = http.createServer((request, response) => {
-        qaCalls.push({ path: request.url, headers: request.headers });
+        qaCalls.push({ path: request.url,
+            headers: request.headers });
         response.writeHead(200, { 'Content-Type': 'application/json' });
         response.end(JSON.stringify({
             room: 'sala-qa',
@@ -441,8 +442,10 @@ test('com ambiente QA configurado, cada segredo é roteado para seu próprio bac
         // Token de prod continua indo para o stub de prod, igual antes de existir QA.
         const prodResponse = await fetch(`${qaGatewayUrl}/auth/token`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Epapo-Internal': INTERNAL },
-            body: JSON.stringify({ callId: 'call-1', userId: 'user-1' })
+            headers: { 'Content-Type': 'application/json',
+                'X-Epapo-Internal': INTERNAL },
+            body: JSON.stringify({ callId: 'call-1',
+                userId: 'user-1' })
         });
 
         assert.equal(prodResponse.status, 200);
@@ -452,8 +455,10 @@ test('com ambiente QA configurado, cada segredo é roteado para seu próprio bac
         // Token de QA vai para o stub de QA, com o segredo de ponte de QA — nunca o de prod.
         const qaResponse = await fetch(`${qaGatewayUrl}/auth/token`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Epapo-Internal': qaInternal },
-            body: JSON.stringify({ callId: 'call-1', userId: 'user-1' })
+            headers: { 'Content-Type': 'application/json',
+                'X-Epapo-Internal': qaInternal },
+            body: JSON.stringify({ callId: 'call-1',
+                userId: 'user-1' })
         });
 
         assert.equal(qaResponse.status, 200);
@@ -464,8 +469,10 @@ test('com ambiente QA configurado, cada segredo é roteado para seu próprio bac
         // Segredo que não é nem prod nem QA continua simplesmente não autorizado.
         const badResponse = await fetch(`${qaGatewayUrl}/auth/token`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Epapo-Internal': 'nem-prod-nem-qa' },
-            body: JSON.stringify({ callId: 'call-1', userId: 'user-1' })
+            headers: { 'Content-Type': 'application/json',
+                'X-Epapo-Internal': 'nem-prod-nem-qa' },
+            body: JSON.stringify({ callId: 'call-1',
+                userId: 'user-1' })
         });
 
         assert.equal(badResponse.status, 401);
@@ -565,9 +572,10 @@ test('com certificado, a mesma porta atende https e continua atendendo http', as
                 'Content-Type': 'application/json',
                 'X-Epapo-Internal': internalToken
             },
+
             // Só o caminho TLS valida o certificado: é o que prova que o
             // handshake acontece de fato e não caiu no servidor em texto claro.
-            ...(protocol === httpsModule ? { ca: certificate.certPem } : {})
+            ...protocol === httpsModule ? { ca: certificate.certPem } : {}
         }, response => {
             let body = '';
 
