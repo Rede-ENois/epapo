@@ -392,6 +392,9 @@ jobs:
           # hora de comparar o MUC, e a falha aparece como se o config estivesse
           # errado.
           EPAPO_XMPP_DOMAIN: ${{ vars.EPAPO_PUBLIC_HOST }}
+          # Sem esta linha o passo não enxerga o certificado e conclui "não
+          # configurado" mesmo com o TLS no ar — o check passaria sem testar nada.
+          EPAPO_AUTH_TLS_CERT: ${{ secrets.EPAPO_AUTH_TLS_CERT }}
           PORTAINER_BASE_URL: ${{ secrets.PORTAINER_BASE_URL }}
           PORTAINER_API_KEY: ${{ secrets.PORTAINER_API_KEY }}
           PORTAINER_ENDPOINT_ID_PROD: 12
