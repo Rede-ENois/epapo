@@ -652,11 +652,27 @@ jobs:
           echo "==> gateway: TLS na porta do gateway"
           tls_ok=false
           if [ -n "${EPAPO_AUTH_TLS_CERT:-}" ]; then
-            tls_probe=$(curl -s --max-time 20 "${AUTH[@]}" \
+            # `POST /exec` só CRIA o exec e devolve {"Id":...} — sem o `POST /exec/{id}/start`
+            # o comando nunca roda e a "resposta da sonda" era o próprio Id. O start é
+            # demultiplexado (cabeçalho de 8 bytes por quadro do stream do Docker).
+            exec_id=$(curl -s --max-time 20 "${AUTH[@]}" \
               "${DOCKER}/containers/${project}-auth-gateway-1/exec" \
               -H "Content-Type: application/json" \
-              -d '{"AttachStdout":true,"AttachStderr":true,"Cmd":["node","-e","const t=require(\"tls\");const s=t.connect({host:\"127.0.0.1\",port:process.env.EPAPO_AUTH_PORT||8090,rejectUnauthorized:false},()=>{console.log(\"tls-ok\");s.end();});s.on(\"error\",e=>{console.log(\"tls-fail:\"+e.message);});"]}' \
-              | tr -cd '\11\12\15\40-\176' || true)
+              -d '{"AttachStdout":true,"AttachStderr":true,"Tty":true,"Cmd":["node","-e","const t=require(\"tls\");const s=t.connect({host:\"127.0.0.1\",port:process.env.EPAPO_AUTH_PORT||8090,rejectUnauthorized:false},()=>{console.log(\"tls-ok\");s.end();});s.on(\"error\",e=>{console.log(\"tls-fail:\"+e.message);});s.on(\"close\",()=>process.exit(0));"]}' \
+              | tr -cd '\11\12\15\40-\176' \
+              | sed -nE 's/.*"Id"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' || true)
+            tls_probe=""
+            if [ -n "${exec_id}" ]; then
+              # Tty=true entrega o stream cru: sem Tty o Docker prefixa cada quadro com
+              # um cabeçalho de 8 bytes e a saída viria com lixo no meio.
+              tls_probe=$(curl -s --max-time 25 "${AUTH[@]}" \
+                "${DOCKER}/exec/${exec_id}/start" \
+                -H "Content-Type: application/json" \
+                -d '{"Detach":false,"Tty":true}' \
+                | tr -cd '\11\12\15\40-\176' || true)
+            else
+              tls_probe="(não consegui criar o exec no container)"
+            fi
             if printf '%s' "${tls_probe}" | grep -q 'tls-ok'; then
               echo " handshake TLS respondeu na porta do gateway"
               tls_ok=true
@@ -698,7 +714,10 @@ jobs:
           if [ "${stack_ok}" != "true" ]; then
             echo "::error::nem todos os containers da stack estão rodando na enois-node3 — o problema é o container, não o Traefik"
           else
-            echo "::error::a stack está no ar, mas https://${EPAPO_PUBLIC_HOST} não chega nela (status ${public_status}) — o problema está no caminho de fora: registro DNS, router do Traefik ou certificado"
+            # O status aqui é o do /healthz: 200 significa que o caminho de fora FUNCIONA.
+            # Culpar DNS/Traefik nesse caso manda procurar no lugar errado — quando tudo já
+            # respondeu, o pendente é a checagem que falhou acima.
+            echo "::error::a stack está no ar e https://${EPAPO_PUBLIC_HOST}/healthz respondeu ${public_status}, mas uma das checagens acima reprovou (TLS=${tls_ok}). A mensagem de erro correspondente está no log, antes deste ponto."
           fi
           AUTH=(-H "X-API-Key: ${PORTAINER_API_KEY}" -H "Referer: ${PORTAINER_BASE_URL}")
           API="${PORTAINER_BASE_URL}/api/stacks/${PROD_STACK_ID}?endpointId=${PORTAINER_ENDPOINT_ID_PROD}"
