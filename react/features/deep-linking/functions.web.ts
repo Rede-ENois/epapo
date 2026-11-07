@@ -1,3 +1,5 @@
+// Modificado por Epapo (Rede Énóis) em 2026. Ver NOTICE.
+
 import { IReduxState } from '../app/types';
 import { isMobileBrowser } from '../base/environment/utils';
 import { browser } from '../base/lib-jitsi-meet';

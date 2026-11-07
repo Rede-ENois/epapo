@@ -1,3 +1,5 @@
+// Modificado por Epapo (Rede Énóis) em 2026. Ver NOTICE.
+
 import React from 'react';
 import { connect } from 'react-redux';
 

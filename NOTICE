@@ -17,6 +17,18 @@ O código do Epapo foi alterado a partir do Jitsi Meet. As alterações incluem,
   - remoção da promoção de apps de loja e da barra de download;
   - deploy próprio (deploy/), restrito à rede privada do Énóis.
 
+Os seguintes arquivos derivados do Jitsi Meet carregam, no próprio topo, o aviso de que foram
+alterados pelo Epapo em 2026 (conforme a seção 4(b) da Apache License 2.0):
+
+  - app.js
+  - conference.js
+  - config.js
+  - interface_config.js
+  - index.html
+  - title.html
+  - react/features/welcome/components/WelcomePage.web.tsx
+  - react/features/deep-linking/functions.web.ts
+
 O texto completo da licença está em LICENSE. A lista de dependências de terceiros e suas licenças
 está em THIRD-PARTY.md.
 

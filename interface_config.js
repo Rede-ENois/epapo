@@ -1,6 +1,8 @@
 /* eslint-disable no-unused-vars, no-var, max-len */
 /* eslint sort-keys: ["error", "asc", {"caseSensitive": false}] */
 
+/* Modificado por Epapo (Rede Énóis) em 2026. Ver NOTICE. */
+
 /**
  * !!!IMPORTANT!!!
  *

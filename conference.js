@@ -1,3 +1,5 @@
+/* Modificado por Epapo (Rede Énóis) em 2026. Ver NOTICE. */
+
 /* global APP, JitsiMeetJS, config, interfaceConfig */
 
 import { jitsiLocalStorage } from '@jitsi/js-utils';
