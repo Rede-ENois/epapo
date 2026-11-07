@@ -167,7 +167,7 @@ jobs:
       - name: ✅ Conferir configuração de produção
         env:
           EPAPO_PUBLIC_HOST: ${{ vars.EPAPO_PUBLIC_HOST }}
-          ENOIS_BACKEND_URL: ${{ vars.EPAPO_BACKEND_URL }}
+          ENOIS_BACKEND_URL: ${{ vars.ENOIS_BACKEND_URL_PROD }}
           EPAPO_NODE3_PUBLIC_IP: ${{ vars.EPAPO_NODE3_PUBLIC_IP }}
         run: |
           set -euo pipefail
@@ -215,7 +215,7 @@ jobs:
           EPAPO_PUBLIC_HOST: ${{ vars.EPAPO_PUBLIC_HOST }}
           EPAPO_XMPP_DOMAIN: ${{ vars.EPAPO_PUBLIC_HOST }}
           EPAPO_PUBLIC_IP: ${{ vars.EPAPO_NODE3_PUBLIC_IP }}
-          ENOIS_BACKEND_URL: ${{ vars.EPAPO_BACKEND_URL }}
+          ENOIS_BACKEND_URL: ${{ vars.ENOIS_BACKEND_URL_PROD }}
           ENOIS_AUTHORIZE_SECRET: ${{ secrets.ENOIS_AUTHORIZE_SECRET }}
           EPAPO_INTERNAL_TOKEN: ${{ secrets.EPAPO_INTERNAL_TOKEN }}
           EPAPO_INTERNAL_TOKEN_QA: ${{ secrets.EPAPO_INTERNAL_TOKEN_QA }}
