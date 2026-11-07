@@ -90,8 +90,8 @@ O contrato completo (status, erros, claims) está em
 
 ```bash
 # 1. Clone e entre no repositório
-git clone https://github.com/Rede-ENois/epapo2
-cd epapo2
+git clone https://github.com/Rede-ENois/epapo
+cd epapo
 
 # 2. Crie a rede privada compartilhada com o Énóis (uma vez, no host)
 docker network create enois-private
