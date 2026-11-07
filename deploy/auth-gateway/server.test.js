@@ -385,3 +385,90 @@ test('segredo vazio no boot derruba o processo em vez de abrir a porta', () => {
     process.env.EPAPO_INTERNAL_TOKEN = saved;
     delete require.cache[require.resolve('./server.js')];
 });
+
+// ---------------------------------------------------------------------------
+// Segundo ambiente (QA) — roteamento pelo segredo apresentado
+// ---------------------------------------------------------------------------
+
+test('EPAPO_INTERNAL_TOKEN_QA sozinha (sem URL/segredo QA) é erro de boot, não fallback silencioso', () => {
+    process.env.EPAPO_INTERNAL_TOKEN_QA = 'qa-so-o-token';
+    delete require.cache[require.resolve('./server.js')];
+
+    assert.throws(() => require('./server.js'), /EPAPO_INTERNAL_TOKEN_QA/);
+
+    delete process.env.EPAPO_INTERNAL_TOKEN_QA;
+    delete require.cache[require.resolve('./server.js')];
+});
+
+test('com ambiente QA configurado, cada segredo é roteado para seu próprio backend Énóis', async () => {
+    const qaInternal = 'interno-qa-' + crypto.randomBytes(8).toString('hex');
+    const qaBridge = 'ponte-qa-' + crypto.randomBytes(8).toString('hex');
+
+    const qaCalls = [];
+    const qaStub = http.createServer((request, response) => {
+        qaCalls.push({ path: request.url, headers: request.headers });
+        response.writeHead(200, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({
+            room: 'sala-qa',
+            state: 'ACTIVE',
+            displayName: 'Fulano QA',
+            moderator: false
+        }));
+    });
+
+    await new Promise(resolve => qaStub.listen(0, '127.0.0.1', resolve));
+
+    process.env.EPAPO_INTERNAL_TOKEN_QA = qaInternal;
+    process.env.ENOIS_BACKEND_URL_QA = `http://127.0.0.1:${qaStub.address().port}`;
+    process.env.ENOIS_AUTHORIZE_SECRET_QA = qaBridge;
+    delete require.cache[require.resolve('./server.js')];
+
+    const qaGateway = require('./server.js');
+    const qaGatewayServer = qaGateway.createServer();
+
+    await new Promise(resolve => qaGatewayServer.listen(0, '127.0.0.1', resolve));
+    const qaGatewayUrl = `http://127.0.0.1:${qaGatewayServer.address().port}`;
+
+    try {
+        resetEnois();
+
+        // Token de prod continua indo para o stub de prod, igual antes de existir QA.
+        const prodResponse = await fetch(`${qaGatewayUrl}/auth/token`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Epapo-Internal': INTERNAL },
+            body: JSON.stringify({ callId: 'call-1', userId: 'user-1' })
+        });
+
+        assert.equal(prodResponse.status, 200);
+        assert.equal((await prodResponse.json()).room, 'sala-autorizada');
+        assert.equal(qaCalls.length, 0);
+
+        // Token de QA vai para o stub de QA, com o segredo de ponte de QA — nunca o de prod.
+        const qaResponse = await fetch(`${qaGatewayUrl}/auth/token`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Epapo-Internal': qaInternal },
+            body: JSON.stringify({ callId: 'call-1', userId: 'user-1' })
+        });
+
+        assert.equal(qaResponse.status, 200);
+        assert.equal((await qaResponse.json()).room, 'sala-qa');
+        assert.equal(qaCalls.length, 1);
+        assert.equal(qaCalls[0].headers['x-enois-authorize'], qaBridge);
+
+        // Segredo que não é nem prod nem QA continua simplesmente não autorizado.
+        const badResponse = await fetch(`${qaGatewayUrl}/auth/token`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Epapo-Internal': 'nem-prod-nem-qa' },
+            body: JSON.stringify({ callId: 'call-1', userId: 'user-1' })
+        });
+
+        assert.equal(badResponse.status, 401);
+    } finally {
+        await new Promise(resolve => qaGatewayServer.close(resolve));
+        await new Promise(resolve => qaStub.close(resolve));
+        delete process.env.EPAPO_INTERNAL_TOKEN_QA;
+        delete process.env.ENOIS_BACKEND_URL_QA;
+        delete process.env.ENOIS_AUTHORIZE_SECRET_QA;
+        delete require.cache[require.resolve('./server.js')];
+    }
+});
