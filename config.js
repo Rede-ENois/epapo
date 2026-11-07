@@ -1,5 +1,7 @@
 /* eslint-disable comma-dangle, no-unused-vars, no-var, prefer-template, vars-on-top */
 
+/* Modificado por Epapo (Rede Énóis) em 2026. Ver NOTICE. */
+
 /*
  * NOTE: If you add a new option please remember to document it here:
  * https://jitsi.github.io/handbook/docs/dev-guide/dev-guide-configuration

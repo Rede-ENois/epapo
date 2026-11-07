@@ -1,4 +1,5 @@
 /* Jitsi Meet app main entrypoint. */
+/* Modificado por Epapo (Rede Énóis) em 2026. Ver NOTICE. */
 
 // Re-export jQuery
 // FIXME: Remove this requirement from torture tests.

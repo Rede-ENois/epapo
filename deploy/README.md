@@ -230,9 +230,17 @@ Traefik (docker-prod3) ──HTTP──► enois-node3:8120 (web)   │
                                                             ▼
                                                    enois-node3:10000/udp (jvb, público)
 
-enois-node2 (backend Énóis) ──HTTP──► enois-node3:8122 (auth-gateway)
-                                       (único consumidor; UFW restringe a esse IP)
+enois-node2 (backend Énóis, prod) ┐
+docker-prod4 (backend Énóis, QA)  ┴──TLS──► enois-node3:8122 (auth-gateway)
+                                    (um par de segredos por ambiente; UFW restrito)
 ```
+
+A porta `8122` serve **TLS e HTTP na mesma porta**: o primeiro byte decide
+(`0x16` é ClientHello). Prod continua em `http` (backward-compatible) e a QA usa
+`https` — o mesmo container atende os dois. O certificado é o par
+`EPAPO_AUTH_TLS_CERT`/`EPAPO_AUTH_TLS_KEY`; sem ele o gateway sobe em texto claro,
+como antes. O CA vai na imagem do backend (`EPAPO_GATEWAY_CA_B64`), porque o
+JDK lê o próprio `cacerts` e `update-ca-certificates` não o alcança.
 
 Por que esta topologia e não o `edge`/A:
 
@@ -255,7 +263,7 @@ direto no host (ver `deploy/docker-compose.yml`):
 | --- | --- | --- | --- |
 | `web` | `EPAPO_WEB_PORT` (padrão `8120`) → `80` | Traefik (docker-prod3) | `ufw` restrito ao IP do Traefik |
 | `prosody` | `EPAPO_XMPP_PORT` (padrão `8121`) → `5280` | Traefik (docker-prod3), que expõe `/http-bind` e `/xmpp-websocket` | `ufw` restrito ao IP do Traefik |
-| `auth-gateway` | `EPAPO_AUTH_PORT` (padrão `8122`) → `8090` | Backend Énóis (enois-node2) | `ufw` restrito ao IP do enois-node2 |
+| `auth-gateway` | `EPAPO_AUTH_PORT` (padrão `8122`) → `8090` | Backends Énóis: `enois-node2` (prod) e `docker-prod4` (QA) | `ufw` restrito aos IPs desses dois hosts; TLS na mesma porta |
 | `jvb` | `JVB_PORT` (padrão `10000/udp`) | **Internet pública** (qualquer participante) | nenhuma — é mídia, precisa ser aberta |
 
 `EPAPO_PUBLIC_IP` no `.env` é o IP público do `enois-node3` (vai em
@@ -269,10 +277,15 @@ ufw allow 22/tcp
 ufw allow 9001/tcp                                    # Portainer agent
 ufw allow from <IP_DO_TRAEFIK_DOCKER_PROD3> to any port 8120 proto tcp
 ufw allow from <IP_DO_TRAEFIK_DOCKER_PROD3> to any port 8121 proto tcp
-ufw allow from <IP_DO_ENOIS_NODE2> to any port 8122 proto tcp
+ufw allow from <IP_DO_ENOIS_NODE2> to any port 8122 proto tcp   # backend de produção
+ufw allow from <IP_DOCKER_PROD4>   to any port 8122 proto tcp   # backend da QA
 ufw allow 10000/udp                                   # mídia JVB, público mesmo
 ufw enable
 ```
+
+As duas regras de `8122` são necessárias: sem a da QA o gateway fica
+inalcançável a partir dela. Medido em 2026-11-07: com as duas, a sonda da QA
+recebe `403` do gateway (TLS completo, Énóis atendendo); sem a da QA, `000`.
 
 ### 7.3. Traefik (`docker-prod3`)
 
@@ -345,12 +358,18 @@ isso pelo deploy: `EPAPO_INTERNAL_TOKEN` no Epapo tem de ser igual a
 par trocado: o Énóis chama `/auth/token` e recebe `401` do gateway, ou o gateway
 pergunta ao Énóis e recebe `401` de volta.
 
-O gateway é alcançado pelo **endereço direto** (`http://<node3>:8122`), não pelo
+O gateway é alcançado pelo **endereço direto** (`https://<node3>:8122`), não pelo
 host público: o Traefik não tem rota para `/auth` e não deve ter (§7.3). Quem
-fecha essa porta é o `ufw` do `enois-node3`, liberado só para o IP do backend que
-vai usá-lo (§7.2). Apontar a stack para a QA sem abrir `8122` para o IP do
-backend da QA deixa o gateway inalcançável — e o deploy **não** detecta isso,
-porque ele roda em `docker-prod4` e o próprio PR do `ufw` o bloquearia.
+fecha essa porta é o `ufw` do `enois-node3`, liberado só para os IPs dos backends
+que vão usá-la (§7.2) — prod (`enois-node2`) e QA (`docker-prod4`).
+
+O deploy da QA **verifica** esse alcance depois do health check: sonda
+`/auth/token` a partir do runner, que roda no mesmo host do container. Resposta
+`401` ali é par de segredos trocado; `403` é o gateway falando com o Énóis e
+recebendo "essa sala não existe" (o probe usa um id zerado), que é o esperado com
+tudo certo; `000` é o firewall. A sonda usa o mesmo CA da imagem do backend, e
+sem isso recusaria o certificado e daria `000` por engano — mesmo sintoma, causa
+diferente.
 
 O health check faz **três** perguntas, e a diferença entre elas é o que diz de
 que lado procurar quando o deploy fica vermelho:
@@ -401,7 +420,9 @@ por um deploy:
 2. **O router no Traefik.** O bloco `epapo-web` / `epapo-xmpp` do §7.3 vive no
    `dynamic.yml` do Traefik em `docker-prod3`, que não é este repositório. Sem
    ele o Traefik responde `404` para o nome, mesmo com a stack inteira no ar.
-3. **O certificado.** Vem do `certResolver` do Traefik; não há TLS no node3.
+3. **O certificado do Traefik.** Vem do `certResolver` do Traefik. O TLS da
+   porta `8122` é outra coisa: é o par `EPAPO_AUTH_TLS_CERT`/`EPAPO_AUTH_TLS_KEY`
+   dentro da stack, e esse o deploy instala (§7.1).
 
 O health check do deploy falha enquanto qualquer um dos três faltar, e a
 mensagem diz qual dos dois lados está quebrado. Isso é intencional: um deploy
