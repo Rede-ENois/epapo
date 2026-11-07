@@ -424,6 +424,14 @@ test('com ambiente QA configurado, cada segredo é roteado para seu próprio bac
     delete require.cache[require.resolve('./server.js')];
 
     const qaGateway = require('./server.js');
+
+    // Mesmo ajuste do test.before(): o módulo lê ENOIS_BACKEND_URL no require,
+    // que aqui ainda é o placeholder 'http://127.0.0.1:0'. Sem isto, o alvo de
+    // prod desta instância nova do módulo fica inválido e o teste de prod abaixo
+    // quebra com 502 — não por bug de roteamento, só porque ninguém reapontou
+    // para a porta real do stub de prod.
+    qaGateway.CONFIG.enoisBaseUrl = enoisUrl;
+
     const qaGatewayServer = qaGateway.createServer();
 
     await new Promise(resolve => qaGatewayServer.listen(0, '127.0.0.1', resolve));
