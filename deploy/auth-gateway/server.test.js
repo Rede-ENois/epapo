@@ -424,6 +424,12 @@ test('com ambiente QA configurado, cada segredo é roteado para seu próprio bac
     delete require.cache[require.resolve('./server.js')];
 
     const qaGateway = require('./server.js');
+
+    // O módulo releu o env do processo, onde ENOIS_BACKEND_URL ainda é a porta 0 do
+    // topo do arquivo — o stub de verdade só existe na instância carregada primeiro.
+    // Sem isto o ramo de prod do roteamento aponta para lugar nenhum e vira 502.
+    qaGateway.CONFIG.enoisBaseUrl = enoisUrl;
+
     const qaGatewayServer = qaGateway.createServer();
 
     await new Promise(resolve => qaGatewayServer.listen(0, '127.0.0.1', resolve));
@@ -469,6 +475,151 @@ test('com ambiente QA configurado, cada segredo é roteado para seu próprio bac
         delete process.env.EPAPO_INTERNAL_TOKEN_QA;
         delete process.env.ENOIS_BACKEND_URL_QA;
         delete process.env.ENOIS_AUTHORIZE_SECRET_QA;
+        delete require.cache[require.resolve('./server.js')];
+    }
+});
+
+// ---------------------------------------------------------------------------
+// TLS na mesma porta (o salto backend → gateway é entre hosts, sem rede privada)
+// ---------------------------------------------------------------------------
+
+/**
+ * Certificado autoassinado de teste.
+ *
+ * Via `openssl` porque o Node não gera um certificado X.509 sozinho: o par de
+ * chaves que ele produz não serve para um handshake. Sem `openssl` o teste
+ * falha em vez de fingir que a porta cifrada funciona.
+ *
+ * @returns {{ cert: string, key: string, certPem: string, dir: string }} PEM e a
+ *     versão em base64 como o deploy entrega nas variáveis de ambiente.
+ */
+function makeTestCertificate() {
+    const { execFileSync } = require('node:child_process');
+    const os = require('node:os');
+    const path = require('node:path');
+    const fs = require('node:fs');
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'epapo-tls-'));
+    const keyPath = path.join(dir, 'key.pem');
+    const certPath = path.join(dir, 'cert.pem');
+
+    try {
+        execFileSync('openssl', [
+            'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+            '-keyout', keyPath, '-out', certPath,
+            '-subj', '/CN=epapo-gateway',
+            '-addext', 'subjectAltName=IP:127.0.0.1'
+        ], { stdio: 'ignore' });
+    } catch (error) {
+        fs.rmSync(dir, { recursive: true,
+            force: true });
+        assert.fail(`openssl é necessário para gerar o certificado deste teste: ${error.message}`);
+    }
+
+    const certPem = fs.readFileSync(certPath).toString('utf8');
+
+    return {
+        cert: Buffer.from(certPem).toString('base64'),
+        key: Buffer.from(fs.readFileSync(keyPath).toString('utf8')).toString('base64'),
+        certPem,
+        dir
+    };
+}
+
+test('com certificado, a mesma porta atende https e continua atendendo http', async () => {
+    const httpModule = require('node:http');
+    const httpsModule = require('node:https');
+    const fs = require('node:fs');
+    const certificate = makeTestCertificate();
+
+    process.env.EPAPO_AUTH_TLS_CERT = certificate.cert;
+    process.env.EPAPO_AUTH_TLS_KEY = certificate.key;
+    delete require.cache[require.resolve('./server.js')];
+
+    const tlsGateway = require('./server.js');
+
+    // Mesma razão do teste de roteamento: o módulo releu o env do processo, e o
+    // stub só existe na instância carregada primeiro.
+    tlsGateway.CONFIG.enoisBaseUrl = enoisUrl;
+
+    const tlsServer = tlsGateway.createListener();
+
+    await new Promise(resolve => tlsServer.listen(0, '127.0.0.1', resolve));
+
+    const port = tlsServer.address().port;
+
+    /**
+     * Uma requisição à porta sob teste, por um transporte escolhido pelo chamador.
+     *
+     * @param {object} protocol - `node:http` ou `node:https`.
+     * @param {string} [internalToken] - Segredo de chamador a apresentar.
+     * @returns {Promise<{ status: number, body: string }>} A resposta.
+     */
+    const call = (protocol, internalToken = INTERNAL) => new Promise((resolve, reject) => {
+        const request = protocol.request({
+            host: '127.0.0.1',
+            port,
+            path: '/auth/token',
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Epapo-Internal': internalToken
+            },
+            // Só o caminho TLS valida o certificado: é o que prova que o
+            // handshake acontece de fato e não caiu no servidor em texto claro.
+            ...(protocol === httpsModule ? { ca: certificate.certPem } : {})
+        }, response => {
+            let body = '';
+
+            response.setEncoding('utf8');
+            response.on('data', chunk => {
+                body += chunk;
+            });
+            response.on('end', () => resolve({ status: response.statusCode,
+                body }));
+        });
+
+        request.on('error', reject);
+        request.end(JSON.stringify({ callId: 'call-1',
+            userId: 'user-1' }));
+    });
+
+    try {
+        resetEnois();
+
+        // Caminho novo: https na MESMA porta, validando o certificado.
+        const secure = await call(httpsModule);
+
+        assert.equal(secure.status, 200);
+        assert.equal(JSON.parse(secure.body).room, 'sala-autorizada');
+
+        // Caminho antigo: http puro na mesma porta continua igual, sem mudar nada.
+        const plain = await call(httpModule);
+
+        assert.equal(plain.status, 200, 'http puro na mesma porta não pode parar de funcionar');
+        assert.equal(JSON.parse(plain.body).room, 'sala-autorizada');
+
+        // Segredo que não é o de chamador continua recusado, nos dois caminhos.
+        assert.equal((await call(httpModule, 'nao-e-o-segredo')).status, 401);
+        assert.equal((await call(httpsModule, 'nao-e-o-segredo')).status, 401);
+    } finally {
+        await new Promise(resolve => tlsServer.close(resolve));
+        delete process.env.EPAPO_AUTH_TLS_CERT;
+        delete process.env.EPAPO_AUTH_TLS_KEY;
+        delete require.cache[require.resolve('./server.js')];
+        fs.rmSync(certificate.dir, { recursive: true,
+            force: true });
+    }
+});
+
+test('só um dos dois do certificado é erro de boot, não porta em texto claro', () => {
+    process.env.EPAPO_AUTH_TLS_CERT = Buffer.from('certificado-qualquer').toString('base64');
+    delete require.cache[require.resolve('./server.js')];
+
+    try {
+        assert.throws(() => require('./server.js'), /EPAPO_AUTH_TLS_CERT e EPAPO_AUTH_TLS_KEY/);
+    } finally {
+        delete process.env.EPAPO_AUTH_TLS_CERT;
         delete require.cache[require.resolve('./server.js')];
     }
 });
