@@ -43,6 +43,9 @@ jobs:
       - name: 📥 Checkout
         uses: actions/checkout@v7
 
+      - name: 🧪 Testes do auth-gateway (node --test, sem toolchain local)
+        run: node --test deploy/auth-gateway/
+
       - name: ⚙️ Configurar Docker Buildx
         uses: docker/setup-buildx-action@v4
 
@@ -80,6 +83,9 @@ jobs:
     steps:
       - name: 📥 Checkout
         uses: actions/checkout@v7
+
+      - name: 🧪 Testes do auth-gateway (node --test, sem toolchain local)
+        run: node --test deploy/auth-gateway/
 
       - name: 🏷️ Definir tags
         id: vars
@@ -169,6 +175,9 @@ jobs:
           ENOIS_BACKEND_URL: ${{ vars.ENOIS_BACKEND_URL_PROD }}
           ENOIS_AUTHORIZE_SECRET: ${{ secrets.ENOIS_AUTHORIZE_SECRET }}
           EPAPO_INTERNAL_TOKEN: ${{ secrets.EPAPO_INTERNAL_TOKEN }}
+          EPAPO_INTERNAL_TOKEN_QA: ${{ secrets.EPAPO_INTERNAL_TOKEN_QA }}
+          ENOIS_BACKEND_URL_QA: ${{ vars.ENOIS_BACKEND_URL_QA }}
+          ENOIS_AUTHORIZE_SECRET_QA: ${{ secrets.ENOIS_AUTHORIZE_SECRET_QA }}
           JITSI_APP_SECRET: ${{ secrets.JITSI_APP_SECRET }}
           JICOFO_AUTH_PASSWORD: ${{ secrets.JICOFO_AUTH_PASSWORD }}
           JVB_AUTH_PASSWORD: ${{ secrets.JVB_AUTH_PASSWORD }}
@@ -205,6 +214,9 @@ jobs:
                 ENOIS_BACKEND_URL: ${ENOIS_BACKEND_URL}
                 ENOIS_AUTHORIZE_SECRET: ${ENOIS_AUTHORIZE_SECRET}
                 EPAPO_INTERNAL_TOKEN: ${EPAPO_INTERNAL_TOKEN}
+                EPAPO_INTERNAL_TOKEN_QA: ${EPAPO_INTERNAL_TOKEN_QA}
+                ENOIS_BACKEND_URL_QA: ${ENOIS_BACKEND_URL_QA}
+                ENOIS_AUTHORIZE_SECRET_QA: ${ENOIS_AUTHORIZE_SECRET_QA}
                 EPAPO_XMPP_DOMAIN: ${EPAPO_XMPP_DOMAIN}
                 JITSI_APP_ID: epapo
                 JITSI_APP_SECRET: ${JITSI_APP_SECRET}

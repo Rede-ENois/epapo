@@ -74,6 +74,23 @@ const CONFIG = {
     // secret the endpoint would mint tokens for anyone on the private network.
     internalToken: required('EPAPO_INTERNAL_TOKEN'),
 
+    // --- Optional second target: the Énóis QA backend ----------------------
+    // There is only ever one gateway process; it can serve a second Énóis
+    // environment (QA, for pre-prod validation of the call/mentoring flow)
+    // without a second deploy. The caller's own `X-Epapo-Internal` value is
+    // the selector: whoever presents `internalTokenQa` gets authorized
+    // against `enoisBaseUrlQa` with `enoisAuthorizeSecretQa`, never against
+    // prod. This piggybacks on a secret the caller must already have (no new
+    // spoofable header, no trust placed in source IP alone — that's still
+    // enforced separately by the host's firewall). All three or none: a
+    // partially-configured QA target is treated as a boot-time mistake, same
+    // posture as the required() secrets above.
+    internalTokenQa: env('EPAPO_INTERNAL_TOKEN_QA'),
+    enoisBaseUrlQa: env('ENOIS_BACKEND_URL_QA')
+        ? env('ENOIS_BACKEND_URL_QA').replace(/\/+$/, '')
+        : undefined,
+    enoisAuthorizeSecretQa: env('ENOIS_AUTHORIZE_SECRET_QA'),
+
     // Jitsi JWT signing. Must match Prosody's JWT_APP_ID / JWT_APP_SECRET.
     jwtAppId: required('JITSI_APP_ID'),
     jwtAppSecret: required('JITSI_APP_SECRET'),
@@ -91,6 +108,34 @@ const CONFIG = {
     enoisTimeoutMs: Number(env('ENOIS_TIMEOUT_MS', '5000'))
 };
 
+{
+    const qaVars = [CONFIG.internalTokenQa, CONFIG.enoisBaseUrlQa, CONFIG.enoisAuthorizeSecretQa];
+    const qaVarsSet = qaVars.filter(Boolean).length;
+
+    if (qaVarsSet > 0 && qaVarsSet < qaVars.length) {
+        throw new Error(
+            'EPAPO_INTERNAL_TOKEN_QA, ENOIS_BACKEND_URL_QA e ENOIS_AUTHORIZE_SECRET_QA '
+            + 'precisam ser definidas juntas (ambiente QA incompleto é um erro de boot, não um fallback silencioso para prod).'
+        );
+    }
+}
+
+/**
+ * Picks which Énóis environment a request is for, from the already-required
+ * caller secret. Returns `null` when the presented secret matches neither
+ * (the caller is simply unauthorized — same as before QA existed).
+ */
+function selectEnoisTarget(presentedInternalToken) {
+    if (constantTimeEquals(presentedInternalToken, CONFIG.internalToken)) {
+        return { enoisBaseUrl: CONFIG.enoisBaseUrl, enoisAuthorizeSecret: CONFIG.enoisAuthorizeSecret };
+    }
+    if (CONFIG.internalTokenQa && constantTimeEquals(presentedInternalToken, CONFIG.internalTokenQa)) {
+        return { enoisBaseUrl: CONFIG.enoisBaseUrlQa, enoisAuthorizeSecret: CONFIG.enoisAuthorizeSecretQa };
+    }
+
+    return null;
+}
+
 // ---------------------------------------------------------------------------
 // Énóis authorization (the only source of truth for who enters what)
 // ---------------------------------------------------------------------------
@@ -105,10 +150,13 @@ class AuthorizationUnavailable extends Error {}
  * verify right now".
  *
  * `kind` is `call` or `mentoring`; it only picks which Énóis route is asked.
+ * `target` selects which Énóis environment is asked — `{ enoisBaseUrl,
+ * enoisAuthorizeSecret }`, defaulting to prod so every existing caller
+ * (and every existing test) keeps calling this exactly as before.
  */
-function authorizeEntry(kind, id, userId) {
+function authorizeEntry(kind, id, userId, target = CONFIG) {
     const prefix = kind === 'mentoring' ? 'mentoring' : 'calls';
-    const url = new URL(`${CONFIG.enoisBaseUrl}/${prefix}/${encodeURIComponent(id)}`
+    const url = new URL(`${target.enoisBaseUrl}/${prefix}/${encodeURIComponent(id)}`
         + `/gateway/entry/${encodeURIComponent(userId)}`);
     const client = url.protocol === 'https:' ? https : http;
 
@@ -118,7 +166,7 @@ function authorizeEntry(kind, id, userId) {
             headers: {
                 'Accept': 'application/json',
                 'Content-Length': 0,
-                'X-Enois-Authorize': CONFIG.enoisAuthorizeSecret
+                'X-Enois-Authorize': target.enoisAuthorizeSecret
             },
             timeout: CONFIG.enoisTimeoutMs
         }, response => {
@@ -307,9 +355,13 @@ function pickString(value) {
 // ---------------------------------------------------------------------------
 
 async function handleTokenRequest(request, response) {
-    if (!constantTimeEquals(request.headers['x-epapo-internal'], CONFIG.internalToken)) {
-        // No caller secret: nothing to talk about. Do not reveal whether it was
-        // missing or just wrong.
+    // The presented secret itself picks the environment (prod or QA, when
+    // configured) — no new header, no trust in source IP. Wrong or missing
+    // secret and right secret for the wrong environment look identical to
+    // the caller: both are `unauthorized`.
+    const target = selectEnoisTarget(request.headers['x-epapo-internal']);
+
+    if (!target) {
         sendJson(response, 401, { error: 'unauthorized' });
 
         return;
@@ -354,8 +406,8 @@ async function handleTokenRequest(request, response) {
 
     try {
         entry = callId
-            ? await authorizeEntry('call', callId, userId)
-            : await authorizeEntry('mentoring', sessionId, userId);
+            ? await authorizeEntry('call', callId, userId, target)
+            : await authorizeEntry('mentoring', sessionId, userId, target);
     } catch (error) {
         sendJson(response, 502, { error: 'authorization_unavailable' });
 
@@ -410,7 +462,8 @@ if (require.main === module) {
 
     server.listen(CONFIG.port, CONFIG.host, () => {
         // eslint-disable-next-line no-console
-        console.log(`epapo-auth-gateway listening on ${CONFIG.host}:${CONFIG.port} (authorize=${CONFIG.enoisBaseUrl})`);
+        console.log(`epapo-auth-gateway listening on ${CONFIG.host}:${CONFIG.port} (authorize=${CONFIG.enoisBaseUrl}`
+            + `${CONFIG.enoisBaseUrlQa ? `, qa=${CONFIG.enoisBaseUrlQa}` : ''})`);
     });
 }
 
@@ -422,5 +475,6 @@ module.exports = {
     authorizeEntry,
     signJwt,
     constantTimeEquals,
+    selectEnoisTarget,
     CONFIG
 };

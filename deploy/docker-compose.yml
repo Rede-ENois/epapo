@@ -46,6 +46,14 @@ services:
       ENOIS_BACKEND_URL: ${ENOIS_BACKEND_URL:?set ENOIS_BACKEND_URL in .env}
       ENOIS_AUTHORIZE_SECRET: ${ENOIS_AUTHORIZE_SECRET:?set ENOIS_AUTHORIZE_SECRET in .env}
       EPAPO_INTERNAL_TOKEN: ${EPAPO_INTERNAL_TOKEN:?set EPAPO_INTERNAL_TOKEN in .env}
+      # Segundo alvo opcional: o backend QA do Énóis, para validação pré-prod do
+      # fluxo de chamada/mentoria sem um segundo deploy do epapo. Quem apresenta
+      # EPAPO_INTERNAL_TOKEN_QA é roteado para ENOIS_BACKEND_URL_QA com
+      # ENOIS_AUTHORIZE_SECRET_QA — nunca para prod. Deixe as três vazias para
+      # desativar (comportamento idêntico a antes do QA existir).
+      EPAPO_INTERNAL_TOKEN_QA: ${EPAPO_INTERNAL_TOKEN_QA:-}
+      ENOIS_BACKEND_URL_QA: ${ENOIS_BACKEND_URL_QA:-}
+      ENOIS_AUTHORIZE_SECRET_QA: ${ENOIS_AUTHORIZE_SECRET_QA:-}
       EPAPO_XMPP_DOMAIN: ${EPAPO_XMPP_DOMAIN:-meet.localhost}
       JITSI_APP_ID: ${JITSI_APP_ID:-epapo}
       JITSI_APP_SECRET: ${JITSI_APP_SECRET:?set JITSI_APP_SECRET in .env}
