@@ -6,10 +6,10 @@
     height: 100%;
     position: fixed;
     z-index: 300;
-    @include transparentBg(#283447, 0.95);
+    @include transparentBg(#1C1C2E, 0.95);
 
     &.solidBG {
-        background: #040404;
+        background: #0D0D18;
     }
 
     &__content {

@@ -156,3 +156,76 @@
         }
     }, false);
 })();
+
+/**
+ * Aviso de saída para quem embutiu este app.
+ *
+ * Quem decide entrar e sair da chamada é o painel do Énóis. Quando a pessoa desliga por dentro
+ * do Epapo (o botão de encerrar dele), só esta página sabe: este aviso é o que faz o painel
+ * fechar em vez de continuar achando que ela está na sala. Não leva dado nenhum — nem nome, nem
+ * sala, nem token.
+ *
+ * O gatilho é o estado da conferência e não um clique: o botão do Epapo, o "sair" da própria
+ * sala e a queda da conexão passam todos pelo mesmo lugar do redux. Só conta a conferência que
+ * existia, para um estado vazio encontrado já na partida (a tela de espera deste app) não virar
+ * um aviso de saída.
+ */
+(function notifyRoomExit() {
+    const EXIT = 'enois:call-room-exit';
+    const RETRY_MS = 250;
+
+    const allowedOrigin = () => {
+        const origin = window.EPAPO_CAPTURE_ORIGIN;
+
+        return typeof origin === 'string' && origin && origin !== 'null' ? origin : null;
+    };
+
+    const conferenceOf = store => {
+        try {
+            const state = store.getState();
+
+            return state && state['features/base/conference']?.conference;
+        } catch (error) {
+            return undefined;
+        }
+    };
+
+    const notifyExit = () => {
+        const origin = allowedOrigin();
+
+        if (origin) {
+            window.parent.postMessage({ type: EXIT }, origin);
+        }
+    };
+
+    const watch = store => {
+        let previous = conferenceOf(store);
+
+        store.subscribe(() => {
+            const current = conferenceOf(store);
+
+            // Avisa uma vez, na transição "estava numa conferência" -> "não está mais". O
+            // `previous` vira undefined aqui: um estado vazio repetido não gera outro aviso.
+            if (previous && !current) {
+                notifyExit();
+            }
+
+            previous = current;
+        });
+    };
+
+    // O store nasce no componente React do app, depois deste arquivo ser avaliado. Tenta por
+    // um minuto e desiste: sem store não há conferência para observar, e insistir para sempre
+    // deixaria um temporizador rodando numa página que nunca vai abrir chamada.
+    const start = (attempt = 0) => {
+        const store = window.APP && window.APP.store;
+
+        if (store && typeof store.subscribe === 'function') {
+            watch(store);
+        } else if (attempt * RETRY_MS < 60_000) {
+            window.setTimeout(() => start(attempt + 1), RETRY_MS);
+        }
+    };
+
+    start();
+})();

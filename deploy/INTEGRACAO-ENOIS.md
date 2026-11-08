@@ -220,6 +220,20 @@ O `entrypoint.sh` grava `window.EPAPO_CAPTURE_ORIGIN` antes do bundle do app; um
 valor que não seja `scheme://host[:porta]` é ignorado com aviso no log. Sem a
 variável, o handshake fica desligado — a denúncia do Énóis segue só com o relato.
 
+### 4.2. Saída reportada para o app
+
+Quem decide entrar e sair da chamada é o Énóis. Quando a pessoa desliga por dentro
+do Epapo (o botão de encerrar da sala), ou a sala é encerrada para ela, o painel
+precisa saber para fechar a iframe em vez de continuar achando que ela está lá.
+
+- O Epapo manda `{ type: "enois:call-room-exit" }` para `window.parent`, na origem
+  de `EPAPO_CAPTURE_ORIGIN` (a mesma variável da captura; vazia, nada é enviado).
+- A mensagem não leva dado nenhum: sem nome, sala, motivo ou token. O Énóis só
+  confere `event.origin` e `event.source` e trata como "a pessoa saiu da sala".
+- O gatilho é o estado da conferência no Redux do Epapo. Sair pelo botão, sair pela
+  própria sala e ser retirado passam pelo mesmo ponto; a tela de entrada, que nasce
+  sem conferência, não gera aviso.
+
 ---
 
 ## 5. O que vai dentro do JWT

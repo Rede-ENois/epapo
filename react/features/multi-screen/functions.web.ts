@@ -807,7 +807,7 @@ function awaitSecondScreenLoad(win: Window): Promise<SecondScreenLoadResult> {
 function buildWindow(win: Window): HTMLElement {
     const doc = win.document;
 
-    doc.title = 'Jitsi Meet';
+    doc.title = 'Énóis';
     Object.assign(doc.documentElement.style, { height: '100%' });
 
     // The popup does not load the app's global stylesheet, so set the base
@@ -816,8 +816,8 @@ function buildWindow(win: Window): HTMLElement {
     Object.assign(doc.body.style, {
         margin: '0',
         height: '100%',
-        background: '#000',
-        color: '#fff',
+        background: '#0D0D18',
+        color: '#E8E6FF',
         fontFamily: SECOND_SCREEN_FONT_FAMILY,
         overflow: 'hidden'
     });

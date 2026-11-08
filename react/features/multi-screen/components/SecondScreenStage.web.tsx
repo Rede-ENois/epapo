@@ -97,7 +97,7 @@ const useStyles = makeStyles()(() => {
             alignItems: 'center',
             gap: 8,
             padding: 8,
-            backgroundColor: '#040404',
+            backgroundColor: '#0D0D18',
             overflowX: 'hidden',
             overflowY: 'auto',
             scrollbarWidth: 'thin',
