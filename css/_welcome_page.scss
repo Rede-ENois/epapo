@@ -19,7 +19,7 @@ body.welcome-page {
         background-repeat: $welcomePageHeaderBackgroundRepeat;
         background-size: $welcomePageHeaderBackgroundSize;
         padding: $welcomePageHeaderPadding;
-        background-color: #131519;
+        background-color: #0D0D18;
         overflow: hidden;
         position: relative;
 
@@ -188,16 +188,16 @@ body.welcome-page {
         }
 
         .tab-buttons {
-            background-color: #c7ddff;
+            background-color: #241B45;
             border-radius: 6px;
-            color: #0163FF;
+            color: #A78BFA;
             font-size: 0.875rem;
             line-height: 1.125rem;
             margin: 4px;
             display: $welcomePageTabButtonsDisplay;
 
             [role="tab"] {
-                background-color: #c7ddff;
+                background-color: #241B45;
                 border-radius: 7px;
                 cursor: pointer;
                 display: $welcomePageTabDisplay;
@@ -277,7 +277,7 @@ body.welcome-page {
     }
 
     .welcome-cards-container {
-        color:#131519;
+        color: #E8E6FF;
         padding-top: 40px;
     }
 
@@ -308,7 +308,7 @@ body.welcome-page {
         }
 
         &--blue {
-            background: #D5E5FF;
+            background: #241B45;
         }
 
         &--grey {
@@ -317,7 +317,7 @@ body.welcome-page {
 
         &--notification {
             background: #444447;
-            border-left: 4px solid #0163FF;
+            border-left: 4px solid #8B6BF7;
             box-sizing: border-box;
             color: #fff;
             padding: 24px 32px;
@@ -339,14 +339,14 @@ body.welcome-page {
     }
 
     .welcome-notification-link {
-        color: #4C9AFF;
+        color: #A78BFA;
         font-size: 16px;
         font-weight: 600;
         text-decoration: underline;
     }
 
     .welcome-footer {
-        background: #131519;
+        background: #0D0D18;
         color: #fff;
         margin-top: 40px;
         position: relative;

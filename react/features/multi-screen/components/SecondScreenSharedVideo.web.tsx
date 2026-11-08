@@ -28,7 +28,7 @@ const useStyles = makeStyles()(() => {
         container: {
             width: '100%',
             height: '100%',
-            backgroundColor: '#040404',
+            backgroundColor: '#0D0D18',
 
             // The follower player is view-only: a local pause here would not
             // be reflected in the meeting and would silently desync until the
@@ -48,7 +48,7 @@ const useStyles = makeStyles()(() => {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            backgroundColor: '#040404'
+            backgroundColor: '#0D0D18'
         },
         message: {
             fontSize: 16,

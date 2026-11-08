@@ -33,8 +33,8 @@ const styles = (_theme: Theme, { _chatWidth }: IProps) => {
             transition: 'max-height 0.3s',
 
             '& #smileysContainer': {
-                backgroundColor: '#131519',
-                borderTop: '1px solid #A4B8D1'
+                backgroundColor: '#1C1C2E',
+                borderTop: '1px solid #2A2A3D'
             }
         },
         chatDisabled: {

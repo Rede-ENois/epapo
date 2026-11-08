@@ -39,8 +39,8 @@ body {
     // that do not understand `clip` (Chrome <90, Safari <16).
     overflow: hidden;
     overflow: clip;
-    color: #F1F1F1;
-    background: #040404; // should match DEFAULT_BACKGROUND from interface_config
+    color: #E8E6FF;
+    background: #0D0D18; // tema escuro do app Énóis (DEFAULT_BACKGROUND em interface_config)
 }
 
 /**
@@ -109,7 +109,7 @@ input[type='text'], input[type='password'], textarea {
 
 button {
     color: #FFF;
-    background-color: #44A5FF;
+    background-color: #6746F5;
     border-radius: $borderRadius;
 
     &.no-icon {

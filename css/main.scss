@@ -79,3 +79,9 @@ $flagsImagePath: "../images/";
 @import 'time_timer';
 
 /* Modules END */
+
+/* Énóis BEGIN */
+// A cara do app Énóis (fonte e paleta). Por último de propósito: é a camada que
+// decide a pintura final da tela de entrada e da sala.
+@import 'enois';
+/* Énóis END */

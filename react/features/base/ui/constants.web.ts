@@ -148,8 +148,8 @@ export const commonStyles = (theme: Theme) => {
             },
 
             '.prejoin-dialog-label-num': {
-                background: '#2b3b4b',
-                border: '1px solid #A4B8D1',
+                background: '#241B45',
+                border: '1px solid #2A2A3D',
                 borderRadius: '50%',
                 color: '#fff',
                 display: 'inline-block',

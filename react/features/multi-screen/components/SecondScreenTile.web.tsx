@@ -58,14 +58,14 @@ const useStyles = makeStyles()(() => {
             alignItems: 'center',
             justifyContent: 'center',
             boxSizing: 'border-box',
-            backgroundColor: '#292929',
+            backgroundColor: '#1C1C2E',
             border: '3px solid transparent',
             borderRadius: 4,
             overflow: 'hidden',
             transition: 'border-color 0.2s ease'
         },
         speaking: {
-            borderColor: '#4687ED'
+            borderColor: '#8B6BF7'
         },
         avatar: {
             display: 'flex',

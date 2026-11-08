@@ -31,7 +31,7 @@ const useStyles = makeStyles()(() => {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            backgroundColor: '#040404'
+            backgroundColor: '#0D0D18'
         },
         message: {
             fontSize: 16,

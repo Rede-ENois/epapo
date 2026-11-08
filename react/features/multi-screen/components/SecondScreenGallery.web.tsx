@@ -44,7 +44,7 @@ const useStyles = makeStyles()(() => {
             justifyContent: 'center',
             gap: GALLERY_GAP,
             padding: GALLERY_GAP,
-            backgroundColor: '#040404',
+            backgroundColor: '#0D0D18',
             overflow: 'hidden'
         },
         row: {
@@ -58,7 +58,7 @@ const useStyles = makeStyles()(() => {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            backgroundColor: '#040404'
+            backgroundColor: '#0D0D18'
         },
         message: {
             fontSize: 16,
