@@ -239,9 +239,15 @@ function authorizeEntry(kind, id, userId, target = CONFIG) {
                 body += chunk;
             });
             response.on('end', () => {
-                if (response.statusCode >= 500) {
-                    // Énóis could not answer. Different from "no": the caller retries,
-                    // but this path still never mints a token.
+                if (response.statusCode >= 500 || response.statusCode === 401
+                    || response.statusCode === 503) {
+                    // Énóis could not answer (5xx), refused this gateway's server credential
+                    // (401 — the paired authorize secret is out of sync on one side) or has the
+                    // server route disabled (503 GATEWAY_NOT_CONFIGURED). None of these is a
+                    // denial: the bridge itself is broken, and reporting it as "no" would show
+                    // the user "you cannot join" for a configuration error — and keep deploys
+                    // green while every real entry fails. The caller may retry; no token is
+                    // minted either way.
                     reject(new AuthorizationUnavailable(`Énóis authorize returned ${response.statusCode}`));
 
                     return;

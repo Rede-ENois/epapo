@@ -204,6 +204,28 @@ test('Énóis fora do ar vira 502, não token', async () => {
     assert.equal((await response.json()).error, 'authorization_unavailable');
 });
 
+test('Énóis recusando a credencial da ponte (401) não é negação: vira 502', async () => {
+    resetEnois({ status: 401,
+        body: { code: 'GATEWAY_UNAUTHORIZED' } });
+    const response = await post('/auth/token', { 'X-Epapo-Internal': INTERNAL },
+        { callId: 'call-1',
+            userId: 'user-1' });
+
+    assert.equal(response.status, 502);
+    assert.equal((await response.json()).error, 'authorization_unavailable');
+});
+
+test('Énóis com a rota de autorização desligada (503) não é negação: vira 502', async () => {
+    resetEnois({ status: 503,
+        body: { code: 'GATEWAY_NOT_CONFIGURED' } });
+    const response = await post('/auth/token', { 'X-Epapo-Internal': INTERNAL },
+        { callId: 'call-1',
+            userId: 'user-1' });
+
+    assert.equal(response.status, 502);
+    assert.equal((await response.json()).error, 'authorization_unavailable');
+});
+
 test('Énóis respondendo sem sala é falha, não sala em branco', async () => {
     resetEnois({ status: 200,
         body: { callId: 'call-1',
