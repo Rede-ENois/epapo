@@ -46,11 +46,6 @@ jobs:
       - name: 🧪 Testes do auth-gateway (node --test, sem toolchain local)
         run: node --test deploy/auth-gateway/server.test.js
 
-      - name: 🧪 Testes do build do Vercel (node --test, sem toolchain local)
-        run: |
-          node --version
-          node --test deploy/vercel/build.test.mjs
-
       - name: ⚙️ Configurar Docker Buildx
         uses: docker/setup-buildx-action@v4
 

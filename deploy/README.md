@@ -549,42 +549,6 @@ docker compose -f deploy/docker-compose.yml down
 
 ---
 
-## 10.1. Fallback no Vercel (`meet-epapo.vercel.app`)
-
-Quando `meet.enois.ia.br` cai, a página pública do Epapo continua no ar em
-`https://meet-epapo.vercel.app` (projeto `meet-epapo` na conta Vercel da Mel,
-ligado a este repositório). O Vercel **não** roda nginx nem o
-`deploy/entrypoint.sh`: ele serve um site estático montado no build.
-
-- `vercel.json` (raiz do repo — justificativa: o Vercel só lê a configuração
-  do projeto na raiz) manda o build rodar `make all && node deploy/vercel/build.mjs`,
-  publicar `public/` e reescrever qualquer caminho que não seja arquivo para
-  `index.html` (a sala vem na barra: `/<sala>`).
-- `deploy/vercel/build.mjs` faz o que o `Dockerfile.web` + `entrypoint.sh` +
-  `ssi on` fazem: copia o web root (`libs/ css/ images/ static/ fonts/ sounds/
-  lang/` + HTML/JS soltos), resolve os `<!--#include virtual=… -->` e gera
-  `config.js`, `epapo-runtime/config.js` e `interface_config.js` a partir das
-  variáveis de ambiente do projeto Vercel — as mesmas do entrypoint:
-  `EPAPO_PUBLIC_HOST`, `EPAPO_XMPP_DOMAIN`, `ENOIS_ENABLED`,
-  `EPAPO_CAPTURE_ORIGIN`, `EPAPO_APP_NAME`. Sem elas, valem
-  `EPAPO_PUBLIC_HOST=meet-epapo.vercel.app` e `ENOIS_ENABLED=false`.
-- `/healthz` é um arquivo estático com `ok` (no nginx era `location = /healthz`).
-
-**O que o Vercel não faz:** ele só entrega os arquivos. Para uma sala abrir de
-verdade, o `config.js` precisa apontar para XMPP/Prosody e JVB alcançáveis — o
-fallback usa o mesmo Prosody/Jicofo/JVB do Epapo. Por isso o fallback só fecha
-o buraco do front estático; a queda do `meet.enois.ia.br` continua sendo
-investigada no Traefik/`enois-node3` (§7.5).
-
-Prova local:
-
-```bash
-npm run build:vercel                           # gera public/
-node --test deploy/vercel/build.test.mjs       # prova do build
-```
-
----
-
 ## 11. Checklist de segurança
 
 - [ ] `JITSI_APP_SECRET` forte e igual nos dois lados (gateway e Prosody).

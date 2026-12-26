@@ -203,7 +203,6 @@
     "postinstall": "patch-package --error-on-fail",
     "start": "make dev",
     "build:load-test": "npm run tsc:web && BUILD_LOAD_TEST=true webpack --config-name load-test",
-    "build:vercel": "make all && node deploy/vercel/build.mjs",
     "tsc:web": "tsc --noEmit --project tsconfig.web.json",
     "tsc:ci": "npm run tsc:web",
     "validate": "npm ls"
