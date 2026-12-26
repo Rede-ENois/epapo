@@ -1,0 +1,9 @@
+# O Vercel roda `make all` e `deploy/vercel/build.mjs` no próprio build; nada
+# gerado localmente precisa subir junto com o código.
+node_modules/
+libs/
+build/
+public/
+.vercel/
+coverage/
+*.log

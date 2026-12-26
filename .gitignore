@@ -92,3 +92,7 @@ tsconfig.json
 # tests
 tests/.env
 test-results
+
+# Saída do build do Vercel (deploy/vercel/build.mjs)
+public/
+.vercel/
